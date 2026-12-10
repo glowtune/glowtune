@@ -50,6 +50,7 @@
     stageLyrics: boolean;
     stageRecent: boolean;
     stageUpcoming: boolean;
+    stageCard: boolean;
     stageMotion: boolean;
     stageEmoji: boolean;
     stageLyricsStyle: string;
@@ -763,6 +764,7 @@
             {#each ([
               { key: "stageClock", label: "Clock", own: true },
               { key: "stageLyrics", label: "Lyrics", own: true },
+              { key: "stageCard", label: "Album art", own: true },
               { key: "stageRecent", label: "Recently played", own: false },
               { key: "stageUpcoming", label: "Up next", own: false },
               { key: "stageMotion", label: "Moving background", own: true },

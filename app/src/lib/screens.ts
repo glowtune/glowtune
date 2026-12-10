@@ -47,7 +47,7 @@ const FIELD_SET = new Set<string>(LOOK_FIELDS);
 
 /** A look for `screen` made from the shared scene settings. */
 export function lookFromSettings(s: Record<string, unknown>, screen: string): ScreenLook {
-  const look: Record<string, unknown> = { screen, rect: null, off: false, stageCard: true };
+  const look: Record<string, unknown> = { screen, rect: null, off: false, stageCard: s.stageCard ?? true };
   for (const k of LOOK_FIELDS) if (k in s) look[k] = s[k];
   return look as ScreenLook;
 }

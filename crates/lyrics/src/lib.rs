@@ -6,6 +6,8 @@ pub mod cache;
 pub mod clean;
 /// Playback position interpolation.
 pub mod clock;
+/// "Hide explicit words": keeps the first letter ("f***").
+pub mod explicit;
 /// Discovery of lyrics beside local audio files.
 pub mod local;
 /// Line-based LRC parsing and lookup.

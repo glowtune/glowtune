@@ -20,6 +20,7 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::Result;
 
 use super::Painter;
+use super::shader;
 use super::wall::{self, Wall};
 use super::window::{self, SceneWindow};
 use crate::{SceneAction, SceneState};
@@ -35,6 +36,7 @@ const BLOB_FADE: f64 = 1.6;
 enum Msg {
     State(Box<SceneState>),
     Hide,
+    Kick(f32),
 }
 
 struct Link {
@@ -75,6 +77,16 @@ pub(crate) fn hide() {
     if let Ok(link) = LINK.lock()
         && let Some(l) = link.as_ref()
         && l.tx.send(Msg::Hide).is_ok()
+    {
+        post(l);
+    }
+}
+
+/// A kick: only to a scene that's already up (never starts one).
+pub(crate) fn kick(strength: f32) {
+    if let Ok(link) = LINK.lock()
+        && let Some(l) = link.as_ref()
+        && l.tx.send(Msg::Kick(strength)).is_ok()
     {
         post(l);
     }
@@ -176,6 +188,10 @@ struct Live {
     veil: Option<IDCompositionVisual>,
     clock: Clock,
     on_screen: bool,
+    /// Shader wallpapers: the compiled shaders (kept while the thread
+    /// lives) and the layer on screen.
+    renderer: Option<shader::Renderer>,
+    shader: Option<shader::Layer>,
 }
 
 fn run(rx: Receiver<Msg>) -> Result<()> {
@@ -200,6 +216,8 @@ fn run(rx: Receiver<Msg>) -> Result<()> {
             running_since: None,
         },
         on_screen: false,
+        renderer: None,
+        shader: None,
     };
     let mut hidden_since: Option<Instant> = None;
     let mut carry: Option<Msg> = None;
@@ -227,6 +245,12 @@ fn run(rx: Receiver<Msg>) -> Result<()> {
                         live.take(s)?;
                     }
                 }
+                Ok(Msg::Kick(k)) => {
+                    let moving = live.moving();
+                    if moving && let Some(l) = live.shader.as_mut() {
+                        l.kick(k);
+                    }
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => return Ok(()),
             }
@@ -234,7 +258,12 @@ fn run(rx: Receiver<Msg>) -> Result<()> {
         let now = Instant::now();
         let timeout = if live.on_screen {
             hidden_since = None;
-            live.sweep(now)?
+            let sweep = live.sweep(now)?;
+            let frame = live.shader_tick(now);
+            match (sweep, frame) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            }
         } else {
             let since = *hidden_since.get_or_insert(now);
             if now.duration_since(since) >= IDLE_RELEASE {
@@ -267,6 +296,26 @@ fn run(rx: Receiver<Msg>) -> Result<()> {
     }
 }
 
+/// The pointer over the desktop wipes the cover looks (ArtWall).
+fn pointer(l: &mut shader::Layer, s: Option<&SceneState>, ours: Option<HWND>) {
+    let (Some(s), Some(ours)) = (s, ours) else {
+        return;
+    };
+    let mut pt = POINT::default();
+    unsafe {
+        if GetCursorPos(&mut pt).is_err() {
+            return;
+        }
+    }
+    if !shader::over_desktop(pt.x, pt.y, ours) {
+        return;
+    }
+    let (x, y, w, h) = l.spec.rect;
+    let px = (pt.x - s.place.x) as f32 - x;
+    let py = (pt.y - s.place.y) as f32 - y;
+    l.pointer(px / w.max(1.0), py / h.max(1.0));
+}
+
 impl Live {
     fn win(&self) -> &SceneWindow {
         self.win.as_ref().expect("window")
@@ -287,6 +336,8 @@ impl Live {
             }
             self.on_screen = false;
             self.clock.run(false);
+            // The swap chain goes; the compiled shaders stay for next time.
+            self.shader = None;
             return Ok(());
         }
         let p = s.place;
@@ -308,10 +359,13 @@ impl Live {
                 "native scene: wall baked in {:.0} ms",
                 started.elapsed().as_secs_f64() * 1000.0
             );
+            self.sync_shader(&s, art_changed)?;
             self.build(art_changed && !moved)?;
+            self.shader_frame()?;
         } else if froze {
             // Same pictures; restart or stop the motion where it is.
             self.build(false)?;
+            self.shader_frame()?;
         }
         if moved || !self.on_screen {
             window::place(hwnd, p.x, p.y, p.width, p.height);
@@ -377,33 +431,43 @@ impl Live {
             self.base.insert(0, (base, None));
             // This song's art, above the base and any leaving art.
             let container = dcomp.CreateVisual()?;
+            // AddVisual with no reference puts a child at the BOTTOM, so
+            // each one goes above the one before it (painter's order).
+            let mut prev: Option<IDCompositionVisual> = None;
             for (i, l) in wall.art.iter().enumerate() {
                 let v = wall::visual(&dcomp, &ctx, l, t, frozen)?;
                 // The wash fades 1.2 s, the blobs 1.6 s (svelte `fade`).
                 let secs = if i == 0 { WASH_FADE } else { BLOB_FADE };
                 let from = crossfade.then_some((0.0, secs, false));
                 wall::set_opacity(&dcomp, &v, l.motion.opacity, from)?;
-                container.AddVisual(&v, true, None)?;
+                container.AddVisual(&v, true, prev.as_ref())?;
+                prev = Some(v);
             }
             self.arts.push(ArtGen {
                 container,
                 leaving: None,
             });
+            let shader_visual = self.shader.as_ref().map(|l| l.visual.clone());
             let fields = dcomp.CreateVisual()?;
+            let mut prev: Option<IDCompositionVisual> = None;
             for l in &wall.fields {
                 let v = wall::visual(&dcomp, &ctx, l, t, frozen)?;
                 wall::set_opacity(&dcomp, &v, l.motion.opacity, None)?;
-                fields.AddVisual(&v, true, None)?;
+                fields.AddVisual(&v, true, prev.as_ref())?;
+                prev = Some(v);
             }
             self.fields = Some(fields);
-            let veil = wall::visual(&dcomp, &ctx, &wall.veil, t, true)?;
-            self.veil = Some(veil);
+            self.veil = match &wall.veil {
+                Some(l) => Some(wall::visual(&dcomp, &ctx, l, t, true)?),
+                None => None,
+            };
             // Back to front: bases, art (old, new), fields, veil.
             let order: Vec<IDCompositionVisual> = self
                 .base
                 .iter()
                 .map(|(v, _)| v.clone())
                 .chain(self.arts.iter().map(|g| g.container.clone()))
+                .chain(shader_visual)
                 .chain(self.fields.clone())
                 .chain(self.veil.clone())
                 .collect();
@@ -415,6 +479,69 @@ impl Live {
             dcomp.Commit()?;
         }
         Ok(())
+    }
+
+    /// The wallpaper moves now: shown, not frozen, motion allowed.
+    fn moving(&self) -> bool {
+        self.on_screen
+            && self.state.as_ref().is_some_and(|s| !s.frozen)
+            && !crate::gpu::reduce_motion()
+            && !self.renderer.as_ref().is_some_and(|r| r.software)
+    }
+
+    /// Makes, updates or drops the shader layer for the baked wall.
+    fn sync_shader(&mut self, s: &SceneState, animate: bool) -> Result<()> {
+        let Some(spec) = self.wall.as_ref().and_then(|w| w.shader.clone()) else {
+            self.shader = None;
+            return Ok(());
+        };
+        if self.renderer.is_none() {
+            self.renderer = Some(shader::Renderer::new(&self.painter.gpu.d3d)?);
+        }
+        let dcomp = self.dcomp();
+        let r = self.renderer.as_mut().expect("renderer");
+        match self.shader.as_mut() {
+            Some(l) => l.respec(r, spec)?,
+            None => self.shader = Some(shader::Layer::new(r, &dcomp, spec)?),
+        }
+        let l = self.shader.as_mut().expect("shader layer");
+        l.set_art(
+            r,
+            &self.painter.gpu.ctx,
+            &self.painter.wic,
+            s.art.as_ref(),
+            animate,
+        )?;
+        Ok(())
+    }
+
+    /// Draws one shader frame now (a still one when it doesn't move).
+    fn shader_frame(&mut self) -> Result<()> {
+        let t = self.clock.now();
+        let calm = !crate::gpu::reduce_motion();
+        let moving = self.moving();
+        if let (Some(r), Some(l)) = (self.renderer.as_mut(), self.shader.as_mut()) {
+            if moving && l.spec.look.is_art() {
+                pointer(l, self.state.as_ref(), self.win.as_ref().map(|w| w.hwnd));
+            }
+            l.frame(r, &self.painter.gpu.ctx, t, calm, true)?;
+        }
+        Ok(())
+    }
+
+    /// Draws the shader's frame when it's due; returns when the next one is.
+    fn shader_tick(&mut self, now: Instant) -> Option<Duration> {
+        let moving = self.moving();
+        let next = self.shader.as_ref()?.next_frame(moving, now)?;
+        if now >= next {
+            if let Err(e) = self.shader_frame() {
+                tracing::warn!("wallpaper frame: {e}");
+                self.shader = None;
+                return None;
+            }
+            return Some(shader::FRAME);
+        }
+        Some(next - now)
     }
 
     /// Drops faded-out generations; returns when to look again.

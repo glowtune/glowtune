@@ -74,6 +74,8 @@ pub struct Settings {
     pub stage_clock: bool,
     pub stage_lyrics: bool,
     pub stage_recent: bool,
+    /// The album card.
+    pub stage_card: bool,
     /// Show the active service playback queue beside recent tracks.
     pub stage_upcoming: bool,
     /// Slowly drifting background (off = still image, zero animation).
@@ -223,6 +225,7 @@ impl Default for Settings {
             stage_clock: true,
             stage_lyrics: true,
             stage_recent: true,
+            stage_card: true,
             stage_upcoming: true,
             stage_motion: true,
             stage_emoji: true,

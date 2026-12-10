@@ -16,6 +16,7 @@
     stageLyrics: boolean;
     stageRecent: boolean;
     stageUpcoming: boolean;
+    stageCard?: boolean;
     stageMotion: boolean;
     stageEmoji: boolean;
     stageBeat?: boolean;
@@ -42,6 +43,8 @@
     onmore,
     onstore,
     onedit,
+    onreset,
+    lyricsView = false,
     onoff,
   }: {
     settings: SceneSettings;
@@ -53,8 +56,25 @@
     onmore: () => void;
     onstore: () => void;
     onedit: () => void;
+    /** Puts every block (clock, album, lyrics, lists, dock) back where it started. */
+    onreset: () => void;
+    lyricsView?: boolean;
     onoff: () => void;
   } = $props();
+
+  // Reset asks once more (the label changes) before it moves everything back.
+  let resetAsk = $state(false);
+  let resetTimer: ReturnType<typeof setTimeout> | undefined;
+  function reset() {
+    clearTimeout(resetTimer);
+    if (!resetAsk) {
+      resetAsk = true;
+      resetTimer = setTimeout(() => (resetAsk = false), 3000);
+      return;
+    }
+    resetAsk = false;
+    onreset();
+  }
 
   let open = $state<string | null>("colors");
   const toggle = (id: string) => (open = open === id ? null : id);
@@ -65,7 +85,7 @@
   let presetError = $state("");
   // The scene settings a preset holds (the glow and layout are compared by eye).
   const LOOK_KEYS = [
-    "stageClock", "stageLyrics", "stageRecent", "stageUpcoming", "stageMotion", "stageEmoji", "stageBeat", "stageDock",
+    "stageClock", "stageLyrics", "stageRecent", "stageUpcoming", "stageCard", "stageMotion", "stageEmoji", "stageBeat", "stageDock",
     "stageLyricsStyle", "stageClockStyle", "stageWallpaper", "stageArtStyle", "stageDockStyle",
     "artworkColors", "glowEnabled", "desktopLyricsStyle", "activeTheme",
   ];
@@ -461,7 +481,7 @@
   </section>
 
   <section>
-    {@render head("album", ICON.album, "Album art", null)}
+    {@render head("album", ICON.album, "Album art", "stageCard")}
     {#if open === "album"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
         {@render chips(ARTS, "stageArtStyle")}
@@ -517,6 +537,10 @@
     <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h7v7H4zM13 13h7v7h-7zM16 4l4 4-4 4M8 20l-4-4 4-4" /></svg></span>
     <span class="name">Edit layout</span>
     <kbd>E</kbd>
+  </button>
+  <button class="act" class:ask={resetAsk} onclick={reset} title={lyricsView ? "Lyrics back to their size for this view" : "Clock, album art, lyrics, recently played, up next and the dock back where they started"}>
+    <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7M4 4v5h5" /></svg></span>
+    <span class="name">{resetAsk ? "Click again to reset" : lyricsView ? "Reset lyrics size" : "Reset layout"}</span>
   </button>
   <button class="act" onclick={oncard}>
     <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h14v18H5zM8 14h8M8 17h5M9 6h6v5H9z" /></svg></span>
@@ -586,6 +610,9 @@
   .open:not(.static):hover,
   .act:hover {
     background: rgba(255, 255, 255, 0.07);
+  }
+  .act.ask {
+    background: color-mix(in oklab, var(--c1, #ff4d6d) 22%, transparent);
   }
   .ic {
     display: grid;

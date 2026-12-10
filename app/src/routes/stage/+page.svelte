@@ -9,7 +9,7 @@
   //
   // Cost control: everything that moves is a compositor transform stepped at
   // ~12 fps, and all animation freezes while paused or buried under windows.
-  import { onMount, untrack } from "svelte";
+  import { flushSync, onMount, untrack } from "svelte";
   import { fade, fly } from "svelte/transition";
   import { cubicOut } from "svelte/easing";
   import { invoke } from "@tauri-apps/api/core";
@@ -30,6 +30,7 @@
   import MusicBrowser from "$lib/MusicBrowser.svelte";
   import UpNext from "$lib/UpNext.svelte";
   import { saveLyricCard } from "$lib/lyricCard";
+  import { movable } from "$lib/movable";
   import { LYRICS, CLOCKS, WALLS, type Choice } from "$lib/sceneLooks";
   import { lookFromSettings, setScreenLook, splitPatch, type ScreenLook } from "$lib/screens";
 
@@ -63,6 +64,14 @@
   // Where the layout is kept: the app and the wallpaper each have their own.
   const LAYOUT_BASE = asWallpaper ? "glowtune.layout.wallpaper" : "glowtune.layout";
   const LAYOUT_KEY = each ? `${LAYOUT_BASE}@${screenId}` : LAYOUT_BASE;
+  // The lyrics view's own blocks, per screen like the scene's.
+  // (v2: also the shift from resizing by a left or top edge; v1 held drags.)
+  const CINE_KEY = each ? `glowtune.cinemaBlocks2@${screenId}` : "glowtune.cinemaBlocks2";
+  // The lyrics view on/off and its side and size, per screen like its blocks.
+  const CINEMA_KEY = each ? `glowtune.cinema@${screenId}` : "glowtune.cinema";
+  const CINE_SIDE_KEY = each ? `glowtune.cinemaLayout@${screenId}` : "glowtune.cinemaLayout";
+  // Where the scene menu was dragged to, per screen (screens differ in size).
+  const MENU_NAME = each ? `scene@${screenId}` : "scene";
   const lyr = new LyricsFollower();
   let settings = $state<Settings | null>(null);
   // The wallpaper's own look: its styles (lyrics, clock, background) and what
@@ -144,7 +153,7 @@
   type CineSize = "compact" | "normal" | "large";
   const cineSaved = (() => {
     try {
-      return JSON.parse(localStorage.getItem("glowtune.cinemaLayout") ?? "{}");
+      return JSON.parse(localStorage.getItem(CINE_SIDE_KEY) ?? localStorage.getItem("glowtune.cinemaLayout") ?? "{}");
     } catch {
       return {};
     }
@@ -153,8 +162,21 @@
   let cineSize = $state<CineSize>(["compact", "normal", "large"].includes(cineSaved.size) ? cineSaved.size : "normal");
   function saveCine() {
     try {
-      localStorage.setItem("glowtune.cinemaLayout", JSON.stringify({ side: cineSide, size: cineSize }));
+      localStorage.setItem(CINE_SIDE_KEY, JSON.stringify({ side: cineSide, size: cineSize }));
+      localStorage.setItem(CINE_KEY, JSON.stringify($state.snapshot(cineLayout)));
     } catch {}
+  }
+  // In the lyrics view the lyrics sit on a side (left, middle, right) and can
+  // only be resized, not dragged. Picking a size drops your own size.
+  function setCineSide(s: CineSide) {
+    cineSide = s;
+    sizesOnly(cineLayout);
+    saveCine();
+  }
+  function setCineSize(z: CineSize) {
+    cineSize = z;
+    cineLayout = {};
+    saveCine();
   }
   const SIDES: { id: CineSide; label: string; icon: string }[] = [
     { id: "left", label: "Lyrics on the left", icon: "M4 6h10M4 10h8M4 14h10M4 18h7" },
@@ -168,7 +190,7 @@
   ];
   function loadCinema(): boolean {
     try {
-      return localStorage.getItem("glowtune.cinema") === "1";
+      return localStorage.getItem(CINEMA_KEY) === "1";
     } catch {
       return false;
     }
@@ -197,11 +219,52 @@
     dock: "Dock",
   };
   let layout = $state<Partial<Record<Block, Pos>>>(loadLayout());
+  // The lyrics view keeps its own blocks: moving or sizing the lyrics there
+  // never touches the scene's layout, and the other way round.
+  let cineLayout = $state<Partial<Record<Block, Pos>>>(loadCineBlocks());
+  function loadCineBlocks(): Partial<Record<Block, Pos>> {
+    try {
+      // A screen's own starts from the shared one, as the scene's layout does.
+      const raw = localStorage.getItem(CINE_KEY) ?? (each ? localStorage.getItem("glowtune.cinemaBlocks2") : null);
+      if (raw !== null) return cleanBlocks(JSON.parse(raw));
+      const old = localStorage.getItem(each ? `glowtune.cinemaBlocks@${screenId}` : "glowtune.cinemaBlocks") ?? (each ? localStorage.getItem("glowtune.cinemaBlocks") : null);
+      return sizesOnly(cleanBlocks(JSON.parse(old ?? "{}")));
+    } catch {
+      return {};
+    }
+  }
+  /** The layout being shown (and edited) right now. */
+  function cur(): Partial<Record<Block, Pos>> {
+    return cinema ? cineLayout : layout;
+  }
+  function setPos(id: Block, p: Pos) {
+    if (cinema) cineLayout[id] = p;
+    else layout[id] = p;
+  }
+  function saveCurrent() {
+    if (cinema) saveCine();
+    else saveLayout();
+  }
+  /** The lyrics view keeps sizes only (it has no dragging): positions back to 0. */
+  function sizesOnly(b: Partial<Record<Block, Pos>>): Partial<Record<Block, Pos>> {
+    for (const p of Object.values(b)) if (p) p.x = p.y = 0;
+    return b;
+  }
+  function cleanBlocks(from: unknown): Partial<Record<Block, Pos>> {
+    if (!from || typeof from !== "object") return {};
+    return Object.fromEntries(
+      Object.entries(from as Record<string, Pos>).filter(
+        ([id, p]) => id in BLOCK_NAMES && p && typeof p.x === "number" && typeof p.y === "number",
+      ),
+    );
+  }
   let editing = $state(false);
+  // A block is being dragged or resized: the menus step aside (see .moving).
+  let moving = $state(false);
   // The block you last grabbed sits above the others (its handles stay reachable
   // even where blocks overlap).
   let selected = $state<Block | null>(null);
-  let drag: { id: Block; x: number; y: number; from: Pos } | null = null;
+  let drag: { id: Block; x: number; y: number; from: Pos; el: HTMLElement | null } | null = null;
 
   function loadLayout(): Partial<Record<Block, Pos>> {
     try {
@@ -231,31 +294,27 @@
     } catch {}
   }
   function pos(id: Block): Pos {
-    return layout[id] ?? { x: 0, y: 0, s: 1 };
+    return cur()[id] ?? { x: 0, y: 0, s: 1 };
   }
   /** CSS `translate` / `scale` for a block (separate from its own transforms). */
   function moveOf(id: Block): string | undefined {
-    if (cinema) return undefined; // the lyrics view has its own layout
-    const p = layout[id];
+    const p = cur()[id];
     return p && (p.x || p.y) ? `${p.x}vw ${p.y}vh` : undefined;
   }
   function scaleOf(id: Block): string | undefined {
-    if (cinema) return undefined; // the lyrics view has its own layout
-    const p = layout[id];
+    const p = cur()[id];
     return p && p.s !== 1 ? String(p.s) : undefined;
   }
   function widthOf(id: Block): string | undefined {
-    if (cinema) return undefined; // the lyrics view has its own layout
-    const w = layout[id]?.w;
+    const w = cur()[id]?.w;
     return w ? `${w}vw` : undefined;
   }
   function heightOf(id: Block): string | undefined {
-    if (cinema) return undefined; // the lyrics view has its own layout
-    const h = layout[id]?.h;
+    const h = cur()[id]?.h;
     return h ? `${h}vh` : undefined;
   }
-  // Free resizing from the right edge, bottom edge or corner. Sizes are the
-  // block's own (before scale) and are stored relative to the screen.
+  // Free resizing from any edge or corner; the opposite edge stays where it
+  // was. Sizes are the block's own (before scale), stored relative to the screen.
   const MIN: Record<Block, [number, number]> = {
     clock: [180, 70],
     card: [130, 150],
@@ -264,8 +323,31 @@
     upcoming: [160, 120],
     dock: [320, 56],
   };
-  let sizing: { id: Block; edge: "e" | "s" | "se"; x: number; y: number; w: number; h: number; s: number } | null = null;
-  function startResize(id: Block, edge: "e" | "s" | "se", e: PointerEvent) {
+  type Edge = "n" | "s" | "e" | "w" | "ne" | "nw" | "se" | "sw";
+  const EDGES: [Edge, string][] = [
+    ["n", "Resize height"],
+    ["s", "Resize height"],
+    ["e", "Resize width"],
+    ["w", "Resize width"],
+    ["nw", "Resize"],
+    ["ne", "Resize"],
+    ["sw", "Resize"],
+    ["se", "Resize"],
+  ];
+  let sizing: {
+    id: Block;
+    edge: Edge;
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+    s: number;
+    el: HTMLElement;
+    /** The edges that stay put: left or right, top or bottom. */
+    keepX: number;
+    keepY: number;
+  } | null = null;
+  function startResize(id: Block, edge: Edge, e: PointerEvent) {
     e.stopPropagation();
     selected = id;
     const handle = e.currentTarget as HTMLElement;
@@ -274,7 +356,19 @@
     handle.setPointerCapture(e.pointerId);
     const r = block.getBoundingClientRect();
     const s = pos(id).s || 1;
-    sizing = { id, edge, x: e.clientX, y: e.clientY, w: r.width / s, h: r.height / s, s };
+    sizing = {
+      id,
+      edge,
+      x: e.clientX,
+      y: e.clientY,
+      w: r.width / s,
+      h: r.height / s,
+      s,
+      el: block,
+      keepX: edge.includes("w") ? r.right : r.left,
+      keepY: edge.includes("n") ? r.bottom : r.top,
+    };
+    moving = true;
   }
   function resizeMove(e: PointerEvent) {
     if (!sizing) return;
@@ -282,52 +376,115 @@
     const [minW, minH] = MIN[id];
     const p = { ...pos(id) };
     // Both sizes are always stored, so content can adapt to width and height.
-    const dx = edge === "s" ? 0 : (e.clientX - sizing.x) / s;
-    const dy = edge === "e" ? 0 : (e.clientY - sizing.y) / s;
+    const mx = (e.clientX - sizing.x) / s;
+    const my = (e.clientY - sizing.y) / s;
+    const dx = edge.includes("e") ? mx : edge.includes("w") ? -mx : 0;
+    const dy = edge.includes("s") ? my : edge.includes("n") ? -my : 0;
     p.w = (Math.max(minW, sizing.w + dx) / innerWidth) * 100;
     p.h = (Math.max(minH, sizing.h + dy) / innerHeight) * 100;
-    layout[id] = p;
+    setPos(id, p);
+    // Where the layout put the new size, then shift it so the edge you
+    // didn't grab stays where it was.
+    flushSync();
+    const r = sizing.el.getBoundingClientRect();
+    const sx = sizing.keepX - (edge.includes("w") ? r.right : r.left);
+    const sy = sizing.keepY - (edge.includes("n") ? r.bottom : r.top);
+    if (Math.abs(sx) > 0.5 || Math.abs(sy) > 0.5) {
+      setPos(id, { ...p, x: p.x + (sx / innerWidth) * 100, y: p.y + (sy / innerHeight) * 100 });
+    }
   }
   function resizeEnd() {
-    if (sizing) saveLayout();
+    if (sizing) {
+      keepOnScreen(sizing.id, sizing.el);
+      saveCurrent();
+    }
     sizing = null;
+    moving = false;
   }
 
   function grab(id: Block, e: PointerEvent) {
     selected = id;
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-    drag = { id, x: e.clientX, y: e.clientY, from: pos(id) };
+    if (cinema) return; // the lyrics view: resize only, the side buttons place it
+    const grip = e.currentTarget as HTMLElement;
+    grip.setPointerCapture(e.pointerId);
+    drag = { id, x: e.clientX, y: e.clientY, from: pos(id), el: grip.parentElement };
+    moving = true;
   }
   function dragMove(e: PointerEvent) {
     if (!drag) return;
     const { id, from } = drag;
-    layout[id] = {
+    setPos(id, {
       ...from,
       x: from.x + ((e.clientX - drag.x) / innerWidth) * 100,
       y: from.y + ((e.clientY - drag.y) / innerHeight) * 100,
-    };
+    });
   }
   function drop() {
-    if (drag) saveLayout();
+    if (drag) {
+      keepOnScreen(drag.id, drag.el);
+      saveCurrent();
+    }
     drag = null;
+    moving = false;
+  }
+  /** A block that ends up past a screen edge comes back fully onto the screen,
+   *  so it can't get lost (one bigger than the screen lines up with its start). */
+  function keepOnScreen(id: Block, el: HTMLElement | null) {
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const fit = (start: number, size: number, max: number) => {
+      // a little over the edge (a tilted card, a glow) is fine
+      if (start < -24 || (size >= max && start > 24)) return -start;
+      if (size < max && start + size > max + 24) return max - size - start;
+      return 0;
+    };
+    const dx = fit(r.left, r.width, innerWidth);
+    const dy = fit(r.top, r.height, innerHeight);
+    if (!dx && !dy) return;
+    const p = pos(id);
+    setPos(id, { ...p, x: p.x + (dx / innerWidth) * 100, y: p.y + (dy / innerHeight) * 100 });
   }
   function resize(id: Block, e: WheelEvent) {
     e.preventDefault();
     const p = pos(id);
-    layout[id] = { ...p, s: Math.round(Math.min(1.8, Math.max(0.5, p.s - Math.sign(e.deltaY) * 0.05)) * 100) / 100 };
-    saveLayout();
+    setPos(id, { ...p, s: Math.round(Math.min(1.8, Math.max(0.5, p.s - Math.sign(e.deltaY) * 0.05)) * 100) / 100 });
+    saveCurrent();
   }
+  /** Reset: the layout you're looking at (the lyrics view's, or this scene's) back to default. */
   function resetLayout() {
-    layout = {};
-    saveLayout();
+    if (cinema) {
+      cineLayout = {};
+      saveCine();
+    } else {
+      layout = {};
+      saveLayout();
+    }
+  }
+  /** The wallpaper's "Back to default": its layout and its own look both. */
+  function resetWallpaper() {
+    resetLayout();
+    if (!each) useAppStyles();
   }
   // ── Presets ── a saved look carries this page's layout along with the
   // settings; applying one puts every block back (on every screen).
   // (Each screen its own: every screen's layout, by its look's id.)
   type Blocks = Partial<Record<Block, Pos>>;
-  type SavedLayout = { blocks?: Blocks; cinema?: boolean; cineSide?: CineSide; cineSize?: CineSize; screens?: Record<string, Blocks> };
+  type SavedLayout = {
+    blocks?: Blocks;
+    cinema?: boolean;
+    cineSide?: CineSide;
+    cineSize?: CineSize;
+    cineBlocks?: Blocks;
+    screens?: Record<string, Blocks>;
+  };
   function layoutNow(): SavedLayout {
-    const v: SavedLayout = { blocks: $state.snapshot(layout), cinema, cineSide, cineSize };
+    const v: SavedLayout = {
+      blocks: $state.snapshot(layout),
+      cinema,
+      cineSide,
+      cineSize,
+      cineBlocks: $state.snapshot(cineLayout),
+    };
     if (each) v.screens = screenLayouts();
     return v;
   }
@@ -349,16 +506,16 @@
     const mine = each && screenId && v.screens && typeof v.screens === "object" ? v.screens[screenId] : undefined;
     const from = mine ?? v.blocks;
     const blocks = from && typeof from === "object" ? from : {};
-    layout = Object.fromEntries(
-      Object.entries(blocks).filter(([id, p]) => id in BLOCK_NAMES && p && typeof p.x === "number" && typeof p.y === "number"),
-    );
+    layout = cleanBlocks(blocks);
     saveLayout();
     cinema = v.cinema === true;
     try {
-      localStorage.setItem("glowtune.cinema", cinema ? "1" : "0");
+      localStorage.setItem(CINEMA_KEY, cinema ? "1" : "0");
     } catch {}
     if (v.cineSide && SIDES.some((s) => s.id === v.cineSide)) cineSide = v.cineSide;
     if (v.cineSize && SIZES.some((s) => s.id === v.cineSize)) cineSize = v.cineSize;
+    // Presets saved before the lyrics view had its own blocks keep it at its default.
+    cineLayout = cleanBlocks(v.cineBlocks);
     saveCine();
     editing = false;
   }
@@ -367,7 +524,7 @@
     cinema = !cinema;
     panelOpen = false;
     try {
-      localStorage.setItem("glowtune.cinema", cinema ? "1" : "0");
+      localStorage.setItem(CINEMA_KEY, cinema ? "1" : "0");
     } catch {}
   }
   let history = $state<HistoryItem[]>([]);
@@ -449,8 +606,30 @@
     }
   }
 
+  // A layout saved off the screen (older builds could move the scene's lyrics
+  // from the lyrics view, out of sight) comes back where it can be seen.
+  const BLOCK_SEL: Partial<Record<Block, string>> = {
+    clock: ".scene > .clock",
+    card: ".card",
+    lyrics: ".words",
+    recent: ".recent:not(.upcoming)",
+    upcoming: ".upcoming",
+  };
+  function rescueBlocks() {
+    if (cinema) return;
+    const before = JSON.stringify(layout);
+    for (const [id, sel] of Object.entries(BLOCK_SEL) as [Block, string][]) {
+      if (!layout[id]) continue;
+      const el = document.querySelector<HTMLElement>(sel);
+      const r = el?.getBoundingClientRect();
+      if (el && r && r.width > 0 && r.height > 0) keepOnScreen(id, el);
+    }
+    if (JSON.stringify(layout) !== before) saveLayout();
+  }
+
   onMount(() => {
     np.start();
+    setTimeout(rescueBlocks, 1500);
     const stopLyrics = lyr.start();
     const offs = [
       getCurrentWindow().listen<boolean>("stage-covered", (e) => (covered = e.payload)),
@@ -483,6 +662,10 @@
     // A pick on the main screen's wallpaper reaches the other screens too.
     const lookChanged = (e: StorageEvent) => {
       if (asWallpaper && !each && e.key === LOOK_KEY) wallLook = loadWallLook();
+      // All screens with one look: what you move on the main screen moves on
+      // the others too (they share the layout); each screen its own has its own key.
+      if (e.key === LAYOUT_KEY) layout = loadLayout();
+      if (e.key === CINE_KEY) cineLayout = loadCineBlocks();
     };
     addEventListener("storage", lookChanged);
     invoke<HistoryItem[]>("get_history").then((h) => (history = h));
@@ -807,12 +990,12 @@
       onwheel={(e) => resize(id, e)}
     >
       <span>{BLOCK_NAMES[id]}</span>
-      {#each [["e", "Resize width"], ["s", "Resize height"], ["se", "Resize"]] as [edge, label]}
+      {#each EDGES as [edge, label]}
         <i
           class="rz rz-{edge}"
           role="presentation"
           title={label}
-          onpointerdown={(e) => startResize(id, edge as "e" | "s" | "se", e)}
+          onpointerdown={(e) => startResize(id, edge, e)}
           onpointermove={resizeMove}
           onpointerup={resizeEnd}
           onpointercancel={resizeEnd}
@@ -832,6 +1015,7 @@
   class:size-compact={cinema && cineSize === "compact"}
   class:size-large={cinema && cineSize === "large"}
   class:editing
+  class:moving
   class:as-wallpaper={asWallpaper}
   class:has-recent={primary && (settings?.stageRecent ?? true)}
   class:has-upcoming={primary && (settings?.stageUpcoming ?? true)}
@@ -913,7 +1097,7 @@
   </div>
 
   {#if shows("stageClock")}
-    <header class="clock {styles?.stageClockStyle ?? 'outline'}" style:translate={moveOf("clock")} style:scale={scaleOf("clock")} style:width={widthOf("clock")} style:height={heightOf("clock")} class:wset={!cinema && !!layout.clock?.w} class:hset={!cinema && !!layout.clock?.h} class:sel={editing && selected === "clock"}>
+    <header class="clock {styles?.stageClockStyle ?? 'outline'}" style:translate={moveOf("clock")} style:scale={scaleOf("clock")} style:width={widthOf("clock")} style:height={heightOf("clock")} class:wset={!!cur().clock?.w} class:hset={!!cur().clock?.h} class:sel={editing && selected === "clock"}>
       {@render grip("clock")}
       <p class="date">{dateText}</p>
       <svg class="face" viewBox="0 0 1000 360" role="img" aria-label={`${timeParts.time} ${timeParts.suffix}`}>
@@ -935,7 +1119,7 @@
 
   <section class="now" class:no-lyrics={!showLyrics}>
     {#if track}
-      <figure class="card art-{artStyle}" class:gone={!showCard} class:spinning={live} style:translate={moveOf("card")} style:scale={scaleOf("card")} style:width={widthOf("card")} style:height={heightOf("card")} class:wset={!cinema && !!layout.card?.w} class:hset={!cinema && !!layout.card?.h} class:sel={editing && selected === "card"}>
+      <figure class="card art-{artStyle}" class:gone={!showCard} class:spinning={live} style:translate={moveOf("card")} style:scale={scaleOf("card")} style:width={widthOf("card")} style:height={heightOf("card")} class:wset={!!cur().card?.w} class:hset={!!cur().card?.h} class:sel={editing && selected === "card"}>
         {@render grip("card")}
         {#if artStyle === "glow" && track.artUrl}
           {#key track.artUrl}
@@ -958,7 +1142,7 @@
         </figcaption>
       </figure>
 
-      <div class="words" class:flowing={showLyrics && (cinema || lyricsStyle === "flow")} style:translate={moveOf("lyrics")} style:scale={scaleOf("lyrics")} style:width={widthOf("lyrics")} style:height={heightOf("lyrics")} class:wset={!cinema && !!layout.lyrics?.w} class:hset={!cinema && !!layout.lyrics?.h} class:sel={editing && selected === "lyrics"}>
+      <div class="words" class:flowing={showLyrics && (cinema || lyricsStyle === "flow")} style:translate={moveOf("lyrics")} style:scale={scaleOf("lyrics")} style:width={widthOf("lyrics")} style:height={heightOf("lyrics")} class:wset={!!cur().lyrics?.w} class:hset={!!cur().lyrics?.h} class:sel={editing && selected === "lyrics"}>
         {@render grip("lyrics")}
         {#if showLyrics}
           <StageLyrics
@@ -987,7 +1171,7 @@
   </section>
 
   {#if primary && (settings?.stageRecent ?? true) && history.length > 0}
-    <aside class="recent glass" transition:fade={{ duration: 300 }} style:translate={moveOf("recent")} style:scale={scaleOf("recent")} style:width={widthOf("recent")} style:height={heightOf("recent")} class:wset={!cinema && !!layout.recent?.w} class:hset={!cinema && !!layout.recent?.h} class:sel={editing && selected === "recent"}>
+    <aside class="recent glass" transition:fade={{ duration: 300 }} style:translate={moveOf("recent")} style:scale={scaleOf("recent")} style:width={widthOf("recent")} style:height={heightOf("recent")} class:wset={!!cur().recent?.w} class:hset={!!cur().recent?.h} class:sel={editing && selected === "recent"}>
       {@render grip("recent")}
       <h2>Recently played</h2>
       <div class="list"><ol>
@@ -1014,7 +1198,7 @@
   {/if}
 
   {#if primary && (settings?.stageUpcoming ?? true)}
-    <aside class="recent upcoming glass" style:translate={moveOf("upcoming")} style:scale={scaleOf("upcoming")} style:width={widthOf("upcoming")} style:height={heightOf("upcoming")} class:wset={!cinema && !!layout.upcoming?.w} class:hset={!cinema && !!layout.upcoming?.h} class:sel={editing && selected === "upcoming"}>
+    <aside class="recent upcoming glass" style:translate={moveOf("upcoming")} style:scale={scaleOf("upcoming")} style:width={widthOf("upcoming")} style:height={heightOf("upcoming")} class:wset={!!cur().upcoming?.w} class:hset={!!cur().upcoming?.h} class:sel={editing && selected === "upcoming"}>
       {@render grip("upcoming")}
       <h2>Up next</h2>
       <div class="list"><UpNext visible={!covered} /></div>
@@ -1035,7 +1219,8 @@
   {#if main && panelOpen}
     <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
     <div class="scrim" onclick={() => (panelOpen = false)}></div>
-    <div class="panel glass" transition:fly={{ y: 16, duration: 260, easing: cubicOut }}>
+    <!-- Drag it by its title to see the scene change behind it. -->
+    <div class="panel glass" use:movable={{ name: MENU_NAME, handle: ".title" }} transition:fly={{ y: 16, duration: 260, easing: cubicOut }}>
       {#if settings && styles}<SceneMenu
         settings={each ? styles : settings}
         {full}
@@ -1046,6 +1231,8 @@
         onmore={() => { panelOpen = false; invoke("open_settings"); }}
         onstore={() => { panelOpen = false; invoke("open_settings_tab", { tab: "store" }); }}
         onedit={() => { panelOpen = false; editing = true; }}
+        onreset={resetLayout}
+        lyricsView={cinema}
         onoff={() => save({ stageEnabled: false })}
       />{/if}
     </div>
@@ -1053,15 +1240,16 @@
 
   {#if main && editing}
     <div class="editbar glass" role="toolbar" aria-label="Edit layout">
-      <span>Drag to move. Drag an edge or corner to resize. Scroll to scale.</span>
-      <button onclick={resetLayout}>Reset</button>
+      <span>{cinema ? "Drag an edge or corner to resize the lyrics. Scroll to scale." : "Drag to move. Drag an edge or corner to resize. Scroll to scale."}</span>
+      <button onclick={resetLayout} title="Put every block back where it started">Reset layout</button>
       <button class="done" onclick={() => (editing = false)}>Done</button>
     </div>
   {/if}
 
   {#if main && editing && asWallpaper && arranging}
     <!-- The wallpaper's own styles, next to moving its lyrics and clock. -->
-    <div class="lookbar glass" role="group" aria-label="Wallpaper style">
+    <div class="lookbar glass" role="group" aria-label="Wallpaper style" use:movable={{ name: `look${each ? "@" + screenId : ""}`, handle: ".lb-head" }}>
+      <p class="lb-head" title="Drag to move. Double-click to put it back.">Wallpaper look</p>
       {#each LOOK_GROUPS as g (g.key)}
         <div class="look" role="radiogroup" aria-label={g.name}>
           <h3>{g.name}</h3>
@@ -1083,12 +1271,15 @@
         </div>
       </div>
       <p class="note">{each ? "Only this screen uses these. Settings → Desktop scene → Your screens has the rest." : wallLook ? "Only the wallpaper uses these. The app's scene keeps its own." : "These follow the app's scene for now. What you change here is the wallpaper's own."}</p>
-      {#if wallLook && !each}<button class="match" onclick={useAppStyles}>Use the app's settings</button>{/if}
+      <div class="lb-actions">
+        {#if wallLook && !each}<button class="match" onclick={useAppStyles}>Use the app's settings</button>{/if}
+        <button class="match" onclick={resetWallpaper} title={each ? "Put the lyrics and clock back where they started" : "Put the lyrics and clock back, and follow the app's look again"}>Back to default</button>
+      </div>
     </div>
   {/if}
 
   {#if cinema}
-    {#if primary}
+    {#if main}
     <nav class="toolbar" aria-label="Scene">
       <button class="icon" aria-label="Scene options" aria-expanded={panelOpen} onclick={() => { panelOpen = !panelOpen; searchOpen = false; }}>
         <svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4" /></svg>
@@ -1102,7 +1293,7 @@
             aria-checked={cineSide === s.id}
             aria-label={s.label}
             title={s.label}
-            onclick={() => { cineSide = s.id; saveCine(); }}
+            onclick={() => setCineSide(s.id)}
           >
             <svg viewBox="0 0 24 24"><path d={s.icon} /></svg>
           </button>
@@ -1115,7 +1306,7 @@
             class:on={cineSize === z.id}
             role="radio"
             aria-checked={cineSize === z.id}
-            onclick={() => { cineSize = z.id; saveCine(); }}
+            onclick={() => setCineSize(z.id)}
           >{z.label}</button>
         {/each}
       </div>
@@ -1127,7 +1318,7 @@
       </button>
     </nav>
     {/if}
-    {#if primary && track}
+    {#if main && track}
       <div class="corner">
         <p class="ct">{track.title}</p>
         <p class="ca">{track.artist || track.source}</p>
@@ -1142,7 +1333,7 @@
   {/if}
 
   {#if main}
-  <footer class="dock glass dock-{dockStyle}" class:hidden={cinema} class:tucked={!(styles?.stageDock ?? true) && !editing} style:translate={moveOf("dock")} style:scale={scaleOf("dock")} style:width={widthOf("dock")} style:height={heightOf("dock")} class:wset={!cinema && !!layout.dock?.w} class:hset={!cinema && !!layout.dock?.h} class:sel={editing && selected === "dock"}>
+  <footer class="dock glass dock-{dockStyle}" class:hidden={cinema} class:tucked={!(styles?.stageDock ?? true) && !editing} style:translate={moveOf("dock")} style:scale={scaleOf("dock")} style:width={widthOf("dock")} style:height={heightOf("dock")} class:wset={!!cur().dock?.w} class:hset={!!cur().dock?.h} class:sel={editing && selected === "dock"}>
     {@render grip("dock")}
     {#if track}
       <div class="seg seg-np">
@@ -1786,6 +1977,10 @@
     background: rgba(255, 255, 255, 0.1);
   }
   /* ── Edit layout ─────────────────────────────────── */
+  /* The lyrics view has no dragging, only the resize handles. */
+  .cinema .grip {
+    cursor: default;
+  }
   .grip {
     position: absolute;
     inset: -10px;
@@ -1808,34 +2003,68 @@
     border-style: solid;
     background: color-mix(in oklab, var(--c1) 16%, transparent);
   }
-  /* Resize handles: right edge, bottom edge, corner. */
+  /* Resize handles: every edge and corner. */
   .rz {
     position: absolute;
     z-index: 1;
     touch-action: none;
   }
-  .rz-e {
+  .rz-e,
+  .rz-w {
     top: 18%;
     bottom: 18%;
-    right: -7px;
     width: 14px;
     cursor: ew-resize;
   }
+  .rz-e {
+    right: -7px;
+  }
+  .rz-w {
+    left: -7px;
+  }
+  .rz-n,
   .rz-s {
     left: 18%;
     right: 18%;
-    bottom: -7px;
     height: 14px;
     cursor: ns-resize;
+  }
+  .rz-n {
+    top: -7px;
+  }
+  .rz-s {
+    bottom: -7px;
+  }
+  .rz-nw,
+  .rz-ne,
+  .rz-sw,
+  .rz-se {
+    width: 20px;
+    height: 20px;
+  }
+  .rz-nw {
+    left: -9px;
+    top: -9px;
+    cursor: nwse-resize;
+  }
+  .rz-ne {
+    right: -9px;
+    top: -9px;
+    cursor: nesw-resize;
+  }
+  .rz-sw {
+    left: -9px;
+    bottom: -9px;
+    cursor: nesw-resize;
   }
   .rz-se {
     right: -9px;
     bottom: -9px;
-    width: 20px;
-    height: 20px;
     cursor: nwse-resize;
   }
   .rz-e::after,
+  .rz-w::after,
+  .rz-n::after,
   .rz-s::after {
     content: "";
     position: absolute;
@@ -1843,13 +2072,15 @@
     background: color-mix(in oklab, var(--c1) 70%, white);
     opacity: 0.8;
   }
-  .rz-e::after {
+  .rz-e::after,
+  .rz-w::after {
     top: 50%;
     left: 5px;
     width: 4px;
     height: 34px;
     translate: 0 -50%;
   }
+  .rz-n::after,
   .rz-s::after {
     left: 50%;
     top: 5px;
@@ -1857,12 +2088,33 @@
     width: 34px;
     translate: -50% 0;
   }
+  .rz-nw::after,
+  .rz-ne::after,
+  .rz-sw::after,
   .rz-se::after {
     content: "";
     position: absolute;
     inset: 3px;
-    border-right: 3px solid color-mix(in oklab, var(--c1) 70%, white);
-    border-bottom: 3px solid color-mix(in oklab, var(--c1) 70%, white);
+    border: 0 solid color-mix(in oklab, var(--c1) 70%, white);
+  }
+  .rz-nw::after {
+    border-left-width: 3px;
+    border-top-width: 3px;
+    border-radius: 6px 0 0 0;
+  }
+  .rz-ne::after {
+    border-right-width: 3px;
+    border-top-width: 3px;
+    border-radius: 0 6px 0 0;
+  }
+  .rz-sw::after {
+    border-left-width: 3px;
+    border-bottom-width: 3px;
+    border-radius: 0 0 0 6px;
+  }
+  .rz-se::after {
+    border-right-width: 3px;
+    border-bottom-width: 3px;
     border-radius: 0 0 6px 0;
   }
 
@@ -2019,6 +2271,7 @@
 
   .grip span {
     position: absolute;
+    z-index: 2;
     top: -12px;
     left: 14px;
     padding: 3px 9px;
@@ -2041,7 +2294,8 @@
   }
   .editbar {
     position: absolute !important;
-    z-index: 7 !important;
+    /* Above every block, also the one you grabbed (.sel). */
+    z-index: 10 !important;
     top: 2.4vh;
     left: 50%;
     translate: -50% 0;
@@ -2065,10 +2319,10 @@
   /* The wallpaper's style panel (while moving its lyrics and clock). */
   .lookbar {
     position: absolute !important;
-    z-index: 7 !important;
+    z-index: 10 !important;
     top: 50%;
     right: 2.2vw;
-    translate: 0 -50%;
+    translate: var(--dx, 0px) calc(-50% + var(--dy, 0px));
     width: min(300px, calc(100vw - 32px));
     max-height: 78vh;
     overflow-y: auto;
@@ -2077,6 +2331,52 @@
     padding: 16px;
     border-radius: 18px;
     font-size: 13px;
+  }
+  /* While you drag or resize a block, the bars step aside so you can see it. */
+  .editbar,
+  .lookbar {
+    transition: opacity 180ms ease;
+  }
+  .moving .editbar,
+  .moving .lookbar {
+    opacity: 0.12;
+    pointer-events: none;
+  }
+  .lb-head {
+    display: flex;
+    align-items: center;
+    margin: -4px 0 -6px;
+    padding: 4px 0;
+    font-family: var(--font-display);
+    font-size: 14px;
+    font-weight: 700;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+  .lb-head::after,
+  .panel :global(.title)::after {
+    content: "";
+    margin-left: auto;
+    width: 14px;
+    height: 8px;
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.5) 1.1px, transparent 1.5px) 0 0 / 4.67px 4px;
+  }
+  .panel :global(.title) {
+    display: flex;
+    align-items: center;
+    cursor: grab;
+    user-select: none;
+    touch-action: none;
+  }
+  :global(.dragging) .lb-head,
+  .panel:global(.dragging) :global(.title) {
+    cursor: grabbing;
+  }
+  .lb-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .lookbar h3 {
     margin: 0 0 8px;
@@ -2288,6 +2588,8 @@
     right: max(4vw, calc(50% - 590px));
     width: 360px;
     padding: 14px 8px 8px;
+    /* Where you dragged it (movable.ts). */
+    translate: var(--dx, 0px) var(--dy, 0px);
   }
   /* Flowing lyrics need a tall window to scroll through. */
   .words.flowing {
@@ -2753,6 +3055,12 @@
   }
   .cinema.size-large .words :global(.fl) {
     --flow-size: clamp(36px, 4.2vw, 96px);
+  }
+  /* Lyrics you sized by hand in the lyrics view: the type follows your box. */
+  .cinema .words.wset :global(.fl),
+  .cinema.size-compact .words.wset :global(.fl),
+  .cinema.size-large .words.wset :global(.fl) {
+    --flow-size: inherit;
   }
   .corner {
     position: absolute !important;

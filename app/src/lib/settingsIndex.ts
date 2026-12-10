@@ -50,7 +50,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "scene", name: "Desktop scene", words: "wallpaper background live stage full screen f11" },
   { section: "scene", name: "Where it sits", words: "as your wallpaper behind icons desktop real wallpaper layer wallpaper engine lively behind your windows move lyrics and clock arrange wallpaper style lyrics style clock style background" },
   { section: "scene", name: "Lighter desktop scene (preview)", words: "native scene memory ram light lighter beta preview browser wallpaper" },
-  { section: "scene", name: "What the scene shows", label: "Show", words: "clock lyrics recent up next dock motion emoji beat pulse" },
+  { section: "scene", name: "What the scene shows", label: "Show", words: "clock lyrics album art cover card recent up next dock motion emoji beat pulse" },
   { section: "scene", name: "Scene screen", label: "Screen", words: "monitor display all screens second screen" },
   { section: "scene", name: "Your screens", words: "each screen its own every monitor different background per screen per monitor multi monitor three monitors same on every screen look background lyrics clock album dock colours colors" },
   // Edge glow

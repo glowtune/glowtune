@@ -38,7 +38,7 @@ pub struct ScreenLook {
     pub off: bool,
     pub stage_clock: bool,
     pub stage_lyrics: bool,
-    /// The album card (only per screen; the shared look always has it).
+    /// The album card.
     pub stage_card: bool,
     pub stage_dock: bool,
     pub stage_motion: bool,
@@ -68,7 +68,7 @@ impl ScreenLook {
             off: false,
             stage_clock: s.stage_clock,
             stage_lyrics: s.stage_lyrics,
-            stage_card: true,
+            stage_card: s.stage_card,
             stage_dock: s.stage_dock,
             stage_motion: s.stage_motion,
             stage_emoji: s.stage_emoji,
@@ -94,6 +94,7 @@ impl ScreenLook {
     fn write_to(&self, s: &mut Settings) {
         s.stage_clock = self.stage_clock;
         s.stage_lyrics = self.stage_lyrics;
+        s.stage_card = self.stage_card;
         s.stage_dock = self.stage_dock;
         s.stage_motion = self.stage_motion;
         s.stage_emoji = self.stage_emoji;

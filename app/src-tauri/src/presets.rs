@@ -39,6 +39,7 @@ pub struct PresetLook {
     pub stage_lyrics: bool,
     pub stage_recent: bool,
     pub stage_upcoming: bool,
+    pub stage_card: bool,
     pub stage_motion: bool,
     pub stage_emoji: bool,
     pub stage_beat: bool,
@@ -78,6 +79,7 @@ impl PresetLook {
             stage_lyrics: s.stage_lyrics,
             stage_recent: s.stage_recent,
             stage_upcoming: s.stage_upcoming,
+            stage_card: s.stage_card,
             stage_motion: s.stage_motion,
             stage_emoji: s.stage_emoji,
             stage_beat: s.stage_beat,
@@ -105,6 +107,7 @@ impl PresetLook {
         s.stage_lyrics = self.stage_lyrics;
         s.stage_recent = self.stage_recent;
         s.stage_upcoming = self.stage_upcoming;
+        s.stage_card = self.stage_card;
         s.stage_motion = self.stage_motion;
         s.stage_emoji = self.stage_emoji;
         s.stage_beat = self.stage_beat;

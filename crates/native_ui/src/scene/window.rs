@@ -36,8 +36,17 @@ fn active(hwnd: HWND) -> bool {
     unsafe { GetForegroundWindow() == hwnd }
 }
 
+/// Put inside the desktop's wallpaper layer ("As your wallpaper"): the
+/// layer decides the order there, so the window doesn't push itself down.
+fn in_wallpaper_layer(hwnd: HWND) -> bool {
+    unsafe { GetWindowLongPtrW(hwnd, GWL_STYLE) as u32 & WS_CHILD.0 != 0 }
+}
+
 /// Back behind every other window (the wallpaper spot).
 pub(crate) fn to_bottom(hwnd: HWND) {
+    if in_wallpaper_layer(hwnd) {
+        return;
+    }
     unsafe {
         let _ = SetWindowPos(
             hwnd,
@@ -57,7 +66,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             // Not the active window: any z-order change keeps it at the bottom.
             WM_WINDOWPOSCHANGING => {
                 let pos = &mut *(lp.0 as *mut WINDOWPOS);
-                if !active(hwnd) {
+                if !active(hwnd) && !in_wallpaper_layer(hwnd) {
                     pos.hwndInsertAfter = HWND_BOTTOM;
                     pos.flags &= !SWP_NOZORDER;
                 }
@@ -151,6 +160,25 @@ pub(crate) fn make(d3d: &ID3D11Device) -> Result<SceneWindow> {
 
 /// Puts the window on its screen area and shows it at the bottom, not active.
 pub(crate) fn place(hwnd: HWND, x: i32, y: i32, w: u32, h: u32) {
+    if in_wallpaper_layer(hwnd) {
+        // Inside the wallpaper layer: same spot, in the layer's own coordinates.
+        unsafe {
+            let mut corner = [windows::Win32::Foundation::POINT { x, y }];
+            if let Ok(parent) = GetParent(hwnd) {
+                windows::Win32::Graphics::Gdi::MapWindowPoints(None, Some(parent), &mut corner);
+            }
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                corner[0].x,
+                corner[0].y,
+                w as i32,
+                h as i32,
+                SWP_NOACTIVATE | SWP_NOZORDER | SWP_SHOWWINDOW,
+            );
+        }
+        return;
+    }
     unsafe {
         let _ = SetWindowPos(
             hwnd,

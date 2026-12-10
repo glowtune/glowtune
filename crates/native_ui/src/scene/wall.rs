@@ -26,6 +26,7 @@ use windows::Win32::Graphics::Imaging::*;
 use windows::core::{Interface, Result};
 use windows_numerics::{Matrix3x2, Vector2};
 
+use super::shader::{self, Look};
 use super::track::Track;
 use crate::color::{Rgba, mix};
 use crate::gpu;
@@ -97,6 +98,15 @@ pub(crate) enum Kind {
     Art,
     /// The cover, still, centred.
     Cover,
+    /// A shader wallpaper (`shader.rs`).
+    Shader(Look),
+}
+
+impl Kind {
+    /// The page's `.watery` wall: no wash, swirl or fields; a lighter veil.
+    fn watery(self) -> bool {
+        !matches!(self, Kind::Art | Kind::Shader(Look::Silk))
+    }
 }
 
 /// What the wall is made of, for one song / palette / screen.
@@ -106,7 +116,10 @@ pub(crate) struct Wall {
     pub art: Vec<Layer>,
     /// Per palette: the two glows (art only).
     pub fields: Vec<Layer>,
-    pub veil: Layer,
+    /// Above the shader layer (none for Silk).
+    pub veil: Option<Layer>,
+    /// The shader layer, between the art and the fields.
+    pub shader: Option<shader::Spec>,
 }
 
 /// The inputs a wall is built from.
@@ -114,6 +127,8 @@ pub(crate) struct Spec<'a> {
     pub kind: Kind,
     pub art: Option<&'a [u8]>,
     pub palette: [Rgba; 3],
+    /// The same palette as bytes (the shaders' colours).
+    pub palette_u8: [[u8; 3]; 3],
     /// Work area in CSS px.
     pub css: (f32, f32),
     pub scale: f32,
@@ -432,50 +447,242 @@ impl Noise {
     }
 }
 
-/// `.veil` (+ its grain): `watery` is the Cover / Water variant.
-fn veil(
-    ctx: &ID2D1DeviceContext5,
-    w: u32,
-    h: u32,
-    scale: f32,
-    watery: bool,
-) -> Result<ID2D1Bitmap1> {
-    let (fw, fh) = (w as f32, h as f32);
-    let ink = [3.0 / 255.0, 2.0 / 255.0, 8.0 / 255.0];
-    // (centre y, radii, inner stop, inner alpha, outer alpha, top, bottom)
+/// One gradient of a veil (CSS `radial-gradient` / `linear-gradient` with
+/// one ink colour), sizes as fractions of the screen.
+#[derive(Clone, Copy)]
+enum Grad {
+    /// Centre y, radii (of width / height), inner stop, alpha in, alpha out.
+    Radial {
+        cy: f32,
+        rx: f32,
+        ry: f32,
+        inner: f32,
+        a_in: f32,
+        a_out: f32,
+        ink: [u8; 3],
+    },
+    /// Alpha at the top and at the bottom.
+    Linear { top: f32, bottom: f32, ink: [u8; 3] },
+}
+
+const VEIL_INK: [u8; 3] = [3, 2, 8];
+
+/// `.veil` of the page: radial over linear (`watery`: the Cover / Water one).
+fn veil_grads(watery: bool) -> [Grad; 2] {
     let (cy, rx, ry, inner, a_in, a_out, top, bottom) = if watery {
         (0.45, 1.3, 1.0, 0.30, 0.12, 0.6, 0.25, 0.45)
     } else {
         (0.40, 1.2, 0.9, 0.40, 0.0, 0.62, 0.18, 0.5)
     };
+    [
+        Grad::Linear {
+            top,
+            bottom,
+            ink: VEIL_INK,
+        },
+        Grad::Radial {
+            cy,
+            rx,
+            ry,
+            inner,
+            a_in,
+            a_out,
+            ink: VEIL_INK,
+        },
+    ]
+}
+
+/// Gradients (bottom to top) + the page's fine grain on top, baked.
+fn veil(
+    ctx: &ID2D1DeviceContext5,
+    w: u32,
+    h: u32,
+    scale: f32,
+    grads: &[Grad],
+) -> Result<ID2D1Bitmap1> {
+    let (fw, fh) = (w as f32, h as f32);
     let mut noise = Noise(0x9e37_79b9);
     let tile = (160.0 * scale).round().max(1.0) as usize;
     let grain: Vec<f32> = (0..tile * tile).map(|_| noise.next()).collect();
+    let inks: Vec<[f32; 3]> = grads
+        .iter()
+        .map(|g| match *g {
+            Grad::Radial { ink, .. } | Grad::Linear { ink, .. } => ink.map(|v| v as f32 / 255.0),
+        })
+        .collect();
     let mut px: Vec<u8> = Vec::with_capacity((w * h * 4) as usize);
     for y in 0..h {
         let fy = (y as f32 + 0.5) / fh;
-        let lin = top + (bottom - top) * fy;
         for x in 0..w {
             let fx = (x as f32 + 0.5) / fw;
-            let dx = (fx - 0.5) / rx;
-            let dy = (fy - cy) / ry;
-            let t = (dx * dx + dy * dy).sqrt();
-            let rad = if t <= inner {
-                a_in
-            } else {
-                a_in + (a_out - a_in) * ((t - inner) / (1.0 - inner)).min(1.0)
-            };
-            // radial over linear, same ink: alpha adds like source-over.
-            let a = rad + lin * (1.0 - rad);
+            // Premultiplied, source-over from the bottom up.
+            let (mut c, mut a) = ([0.0f32; 3], 0.0f32);
+            for (g, ink) in grads.iter().zip(&inks) {
+                let ga = match *g {
+                    Grad::Radial {
+                        cy,
+                        rx,
+                        ry,
+                        inner,
+                        a_in,
+                        a_out,
+                        ..
+                    } => {
+                        let dx = (fx - 0.5) / rx;
+                        let dy = (fy - cy) / ry;
+                        let t = (dx * dx + dy * dy).sqrt();
+                        if t <= inner {
+                            a_in
+                        } else {
+                            a_in + (a_out - a_in) * ((t - inner) / (1.0 - inner)).min(1.0)
+                        }
+                    }
+                    Grad::Linear { top, bottom, .. } => top + (bottom - top) * fy,
+                };
+                for i in 0..3 {
+                    c[i] = ink[i] * ga + c[i] * (1.0 - ga);
+                }
+                a = ga + a * (1.0 - ga);
+            }
             // Grain on top: grey noise at 7 % (feTurbulence's alpha ~0.5).
             let g = grain[(y as usize % tile) * tile + (x as usize % tile)];
             let ga = 0.07 * 0.5;
             let out_a = ga + a * (1.0 - ga);
-            let mixc = |c: f32| (g * ga + c * a * (1.0 - ga)) / out_a;
-            push_px(&mut px, mixc(ink[0]), mixc(ink[1]), mixc(ink[2]), out_a);
+            let mixc = |v: f32| (g * ga + v * (1.0 - ga)) / out_a;
+            push_px(&mut px, mixc(c[0]), mixc(c[1]), mixc(c[2]), out_a);
         }
     }
     from_pixels(ctx, w, h, &px)
+}
+
+/// The size a cover image says it has.
+fn image_size(wic: &IWICImagingFactory, bytes: &[u8]) -> Result<(u32, u32)> {
+    unsafe {
+        let stream = wic.CreateStream()?;
+        stream.InitializeFromMemory(bytes)?;
+        let decoder =
+            wic.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+        let (mut w, mut h) = (0u32, 0u32);
+        decoder.GetFrame(0)?.GetSize(&mut w, &mut h)?;
+        Ok((w.max(1), h.max(1)))
+    }
+}
+
+/// `FittedCover.svelte`: the whole cover at the screen's height (as wide, on
+/// a tall screen), its left and right edges fading into a soft, blurred,
+/// darker copy that fills the rest. `dim` = the sharp cover's brightness.
+/// Returns [fill, fit], centred on the screen (`sw` × `sh` device px).
+fn fitted(
+    ctx: &ID2D1DeviceContext5,
+    wic: &IWICImagingFactory,
+    bytes: &[u8],
+    sw: u32,
+    sh: u32,
+    dim: f32,
+) -> Result<Vec<Layer>> {
+    unsafe {
+        // The soft copy: the middle of the cover at 128 px, blur 2.4,
+        // saturate 1.25, brightness .55, inner 96 px kept, stretched to cover.
+        let small = cover_bitmap(wic, ctx, bytes, 128, 128)?;
+        let (soft, m) = filtered(ctx, &small, (128, 128), 2.4, 1.25, 0.55)?;
+        let fill = target(ctx, 96, 96)?;
+        ctx.SetTarget(&fill);
+        ctx.SetDpi(96.0, 96.0);
+        ctx.BeginDraw();
+        ctx.Clear(Some(&D2D1_COLOR_F::default()));
+        ctx.DrawImage(
+            &soft,
+            Some(&Vector2 {
+                X: -(m + 16.0),
+                Y: -(m + 16.0),
+            }),
+            None,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+        );
+        ctx.EndDraw(None, None)?;
+        ctx.SetTarget(None);
+        let (fw, fh) = (sw as f32, sh as f32);
+        let mut out = vec![Layer {
+            bitmap: fill,
+            size: (96, 96),
+            motion: Motion::fixed((48.0, 48.0), (fw / 2.0, fh / 2.0), fw.max(fh) / 96.0, 1.0),
+        }];
+
+        // The sharp cover: as tall as the screen (or as wide, if that's less),
+        // its sides fading out (0 → 14 % → 86 % → 100 %).
+        let (iw, ih) = image_size(wic, bytes)?;
+        let s = (fh / ih as f32).min(fw / iw as f32);
+        let (dw, dh) = (
+            ((iw as f32 * s).round() as u32).max(1),
+            ((ih as f32 * s).round() as u32).max(1),
+        );
+        let img = cover_bitmap(wic, ctx, bytes, dw, dh)?;
+        let bright = color_matrix(ctx, &img.cast::<ID2D1Image>()?, brightness(dim))?;
+        let bright: ID2D1Image = bright.GetOutput()?;
+        let fit = target(ctx, dw, dh)?;
+        let stops = [(0.0, 0.0), (0.14, 1.0), (0.86, 1.0), (1.0, 0.0)].map(|(position, a)| {
+            D2D1_GRADIENT_STOP {
+                position,
+                color: D2D1_COLOR_F {
+                    r: 0.0,
+                    g: 0.0,
+                    b: 0.0,
+                    a,
+                },
+            }
+        });
+        let rt: ID2D1RenderTarget = ctx.cast()?;
+        let coll =
+            rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+        let mask = rt.CreateLinearGradientBrush(
+            &D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                startPoint: Vector2 { X: 0.0, Y: 0.0 },
+                endPoint: Vector2 {
+                    X: dw as f32,
+                    Y: 0.0,
+                },
+            },
+            None,
+            &coll,
+        )?;
+        ctx.SetTarget(&fit);
+        ctx.SetDpi(96.0, 96.0);
+        ctx.BeginDraw();
+        ctx.Clear(Some(&D2D1_COLOR_F::default()));
+        let params = D2D1_LAYER_PARAMETERS1 {
+            contentBounds: rect(0.0, 0.0, dw as f32, dh as f32),
+            geometricMask: ManuallyDrop::new(None),
+            maskAntialiasMode: D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
+            maskTransform: Matrix3x2::identity(),
+            opacity: 1.0,
+            opacityBrush: ManuallyDrop::new(Some(mask.cast()?)),
+            layerOptions: D2D1_LAYER_OPTIONS1_NONE,
+        };
+        ctx.PushLayer(&params, None);
+        ctx.DrawImage(
+            &bright,
+            None,
+            None,
+            D2D1_INTERPOLATION_MODE_LINEAR,
+            D2D1_COMPOSITE_MODE_SOURCE_OVER,
+        );
+        ctx.PopLayer();
+        ManuallyDrop::into_inner(params.opacityBrush);
+        ctx.EndDraw(None, None)?;
+        ctx.SetTarget(None);
+        out.push(Layer {
+            bitmap: fit,
+            size: (dw, dh),
+            motion: Motion::fixed(
+                (dw as f32 / 2.0, dh as f32 / 2.0),
+                (fw / 2.0, fh / 2.0),
+                1.0,
+                1.0,
+            ),
+        });
+        Ok(out)
+    }
 }
 
 impl Wall {
@@ -636,6 +843,61 @@ impl Wall {
                     ),
                 });
             }
+            (Kind::Shader(look), Some(bytes)) if look.is_art() => {
+                // ArtWall's box: min(78vh, 62vw) square in the middle, with
+                // the cover's card and shadow; the shader draws over it.
+                let side = dev((78.0 * vh).min(62.0 * vw));
+                let img = cover_bitmap(wic, ctx, bytes, side, side)?;
+                let (bmp, pad) = shadowed_card(ctx, factory, &img, side, k)?;
+                let s = (side + 2 * pad) as f32;
+                art.push(Layer {
+                    bitmap: bmp,
+                    size: (side + 2 * pad, side + 2 * pad),
+                    motion: Motion::fixed(
+                        (s / 2.0, s / 2.0),
+                        (cw * k / 2.0, ch * k / 2.0),
+                        1.0,
+                        1.0,
+                    ),
+                });
+            }
+            (Kind::Shader(Look::Ascii), Some(_)) => {}
+            (Kind::Shader(look), Some(bytes)) => {
+                let dim = match look {
+                    Look::Silk => 0.82,
+                    Look::Dots => 0.85,
+                    _ => 1.0,
+                };
+                let mut layers = fitted(ctx, wic, bytes, sw, sh, dim)?;
+                if look == Look::Living && !spec.reduce {
+                    // The drift: scale(s) translate(x %, y %), 60 s each way.
+                    // keys: (offset, scale, x %, y %)
+                    let keys = [
+                        (0.0, 1.0, -1.2, 0.8),
+                        (0.35, 1.03, 1.0, -0.4),
+                        (0.70, 1.05, -0.3, -0.8),
+                        (1.0, 1.02, 1.2, 0.5),
+                    ];
+                    let (fw, fh) = (sw as f32, sh as f32);
+                    for l in &mut layers {
+                        let base = l.motion.scale.at(0.0);
+                        let track = |f: &dyn Fn(f32, f32, f32) -> f32| {
+                            let pts: Vec<(f64, f32)> =
+                                keys.iter().map(|&(o, s, x, y)| (o, f(s, x, y))).collect();
+                            Track::new(60.0, true, &pts)
+                        };
+                        l.motion.scale = track(&|s, _, _| base * s);
+                        l.motion.dx = track(&|s, x, _| s * x / 100.0 * fw);
+                        l.motion.dy = track(&|s, _, y| s * y / 100.0 * fh);
+                    }
+                } else if look == Look::Living {
+                    for l in &mut layers {
+                        let base = l.motion.scale.at(0.0);
+                        l.motion.scale = Track::still(base * 1.02);
+                    }
+                }
+                art.extend(layers);
+            }
             (_, None) => {}
         }
         let _ = vmin;
@@ -677,26 +939,119 @@ impl Wall {
                 },
             });
         }
-        let veil_bmp = veil(ctx, sw, sh, k, spec.kind == Kind::Cover)?;
-        let veil = Layer {
-            bitmap: veil_bmp,
-            size: (sw, sh),
-            motion: Motion::fixed((0.0, 0.0), (0.0, 0.0), 1.0, 1.0),
+        let watery = spec.kind.watery();
+        let mut grads: Vec<Grad> = Vec::new();
+        match spec.kind {
+            // Aurora's own `.shade`, under the wall's veil.
+            Kind::Shader(Look::Aurora) => grads.push(Grad::Radial {
+                cy: 0.45,
+                rx: 1.3,
+                ry: 1.0,
+                inner: 0.35,
+                a_in: 0.05,
+                a_out: 0.5,
+                ink: VEIL_INK,
+            }),
+            // Dots' `.vignette`: ellipse at center (farthest corner).
+            Kind::Shader(Look::Dots) => grads.push(Grad::Radial {
+                cy: 0.5,
+                rx: std::f32::consts::FRAC_1_SQRT_2,
+                ry: std::f32::consts::FRAC_1_SQRT_2,
+                inner: 0.55,
+                a_in: 0.0,
+                a_out: 0.4,
+                ink: [5, 6, 8],
+            }),
+            _ => {}
+        }
+        grads.extend(veil_grads(watery));
+        // Silk: `.silky > .veil { display: none }`.
+        let veil = if spec.kind == Kind::Shader(Look::Silk) {
+            None
+        } else {
+            Some(Layer {
+                bitmap: veil(ctx, sw, sh, k, &grads)?,
+                size: (sw, sh),
+                motion: Motion::fixed((0.0, 0.0), (0.0, 0.0), 1.0, 1.0),
+            })
+        };
+        // The shader layer: where it sits and its drawing size (the page's
+        // canvas: CSS px × the page's own factor).
+        let shader = match spec.kind {
+            Kind::Shader(look) => {
+                let (rect, css_res) = if look.is_art() {
+                    let side_css = (78.0 * vh).min(62.0 * vw);
+                    let side = side_css * k;
+                    let factor = match look {
+                        Look::Water => 0.7,
+                        Look::Frost => 0.6,
+                        Look::Mosaic => 0.9,
+                        _ => 0.85,
+                    };
+                    (
+                        ((cw * k - side) / 2.0, (ch * k - side) / 2.0, side, side),
+                        (side_css * factor, side_css * factor),
+                    )
+                } else {
+                    let factor = match look {
+                        Look::Silk => 0.45,
+                        Look::Aurora => 0.5,
+                        Look::Living => 1.0 / 3.0,
+                        Look::Ascii => k.min(2.0),
+                        _ => k.min(1.5),
+                    };
+                    ((0.0, 0.0, sw as f32, sh as f32), (cw * factor, ch * factor))
+                };
+                Some(shader::Spec {
+                    look,
+                    rect,
+                    res: (
+                        (css_res.0.round() as u32).max(64),
+                        (css_res.1.round() as u32).max(64),
+                    ),
+                    colors: shader::colors_for(look, spec.palette_u8),
+                    scale: k,
+                })
+            }
+            _ => None,
+        };
+        // Silk, Aurora, Living and Dots sit on FittedCover's dark ground.
+        let base = match spec.kind {
+            Kind::Shader(Look::Silk | Look::Aurora | Look::Living | Look::Dots) => {
+                Rgba::rgb([5, 4, 7])
+            }
+            _ => base,
         };
         Ok(Self {
             base,
             art,
             fields,
             veil,
+            shader,
         })
     }
 
     /// Paints the wall as it looks `t` seconds into its motion (offscreen
     /// check renders; the live window uses compositor animations instead).
-    pub fn paint(&self, ctx: &ID2D1DeviceContext5, t: f64) {
+    pub fn paint(&self, ctx: &ID2D1DeviceContext5, t: f64, between: impl FnOnce()) {
         unsafe {
             ctx.Clear(Some(&d2d(self.base)));
-            for l in self.art.iter().chain(&self.fields).chain([&self.veil]) {
+            self.paint_layers(ctx, t, &self.art);
+            ctx.SetTransform(&mat_scale(1.0));
+            between();
+            let above: Vec<&Layer> = self.fields.iter().chain(self.veil.as_ref()).collect();
+            self.paint_layers(ctx, t, above);
+        }
+    }
+
+    fn paint_layers<'a>(
+        &self,
+        ctx: &ID2D1DeviceContext5,
+        t: f64,
+        layers: impl IntoIterator<Item = &'a Layer>,
+    ) {
+        unsafe {
+            for l in layers {
                 ctx.SetTransform(&l.motion.matrix(t));
                 ctx.DrawBitmap(
                     &l.bitmap,

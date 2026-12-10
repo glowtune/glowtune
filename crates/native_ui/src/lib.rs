@@ -28,6 +28,9 @@ mod lyrics;
 mod scene;
 #[cfg(windows)]
 mod toast;
+/// The desktop wallpaper layer (behind the icons), for "As your wallpaper".
+#[cfg(windows)]
+pub mod wallpaper_layer;
 
 use std::sync::Arc;
 
@@ -241,6 +244,24 @@ pub enum SceneWallpaper {
     Art,
     /// "cover": the cover, still, centred.
     Cover,
+    /// Sheer silk folding around a hole, the cover showing through.
+    Silk,
+    /// The cover under running water (the pointer wipes it).
+    Water,
+    /// The cover behind frosted glass.
+    Frost,
+    /// The cover as flipping tiles.
+    Mosaic,
+    /// The cover as moving print dots.
+    Halftone,
+    /// Soft dots over the cover, waves on the kick.
+    Dots,
+    /// The cover drifting slowly, smoke in the song's colours.
+    Living,
+    /// Silk sheets and snow over the cover.
+    Aurora,
+    /// The cover typed out in text characters.
+    Ascii,
 }
 
 /// The scene window: one screen's work area, physical px.
@@ -271,7 +292,18 @@ pub struct SceneState {
 /// side-by-side check. Returns (width, height, RGBA). Windows only.
 #[cfg(windows)]
 pub fn render_scene_rgba(state: &SceneState, t: f64) -> Result<(u32, u32, Vec<u8>), String> {
-    scene::render_rgba(state, t).map_err(|e| e.to_string())
+    scene::render_rgba(state, t, None).map_err(|e| e.to_string())
+}
+
+/// Same, `kick_since` seconds after a kick drum hit (check renders).
+#[cfg(windows)]
+#[doc(hidden)]
+pub fn render_scene_rgba_kick(
+    state: &SceneState,
+    t: f64,
+    kick_since: f32,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    scene::render_rgba(state, t, Some(kick_since)).map_err(|e| e.to_string())
 }
 
 /// What happened in the native scene window, for the app to act on.
@@ -295,6 +327,15 @@ pub fn set_scene(state: SceneState) -> bool {
         let _ = state;
         false
     }
+}
+
+/// A kick drum hit (strength 0..1): the moving wallpapers answer it. Cheap;
+/// ignored when nothing listens.
+pub fn scene_kick(strength: f32) {
+    #[cfg(windows)]
+    scene::kick(strength);
+    #[cfg(not(windows))]
+    let _ = strength;
 }
 
 /// Hides the native scene, if it's up.
