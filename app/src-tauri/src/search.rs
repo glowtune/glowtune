@@ -192,12 +192,13 @@ mod tests {
 /// Finds the song's music video on YouTube (for the scene's video wallpaper).
 /// Uses YouTube's own web search endpoint (no key); prefers official videos and
 /// visualizers whose length matches the song, and skips loops, mashups, slowed
-/// or reverb edits. `None` when nothing looks right.
+/// or reverb edits. Every fitting video, best first (empty when nothing looks
+/// right): some uploaders switch embedding off, so the caller tries the next.
 pub async fn music_video(
     title: &str,
     artist: &str,
     duration_ms: Option<f64>,
-) -> Result<Option<String>, String> {
+) -> Result<Vec<String>, String> {
     let query = format!("{artist} {title} official video");
     let body = serde_json::json!({
         "context": { "client": { "clientName": "WEB", "clientVersion": "2.20251101.00.00", "hl": "en" } },
@@ -215,7 +216,21 @@ pub async fn music_video(
     let json: serde_json::Value = resp.json().await.map_err(|e| e.to_string())?;
     let mut videos = Vec::new();
     collect_videos(&json, &mut videos);
-    Ok(best_video(&videos, title, artist, duration_ms))
+    Ok(ranked_videos(&videos, title, artist, duration_ms))
+}
+
+/// False when the uploader has switched embedding off ("Playback on other
+/// websites has been disabled"): YouTube's oEmbed answers 401 for those, 404
+/// for removed or private videos. A network error counts as playable; the
+/// stage still drops the video if the player reports an error.
+async fn embeddable(id: &str) -> bool {
+    let url = format!(
+        "https://www.youtube.com/oembed?format=json&url=https%3A%2F%2Fwww.youtube.com%2Fwatch%3Fv%3D{id}"
+    );
+    match client().get(url).send().await {
+        Ok(r) => !matches!(r.status().as_u16(), 401 | 403 | 404),
+        Err(_) => true,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -273,12 +288,24 @@ fn parse_length(s: &str) -> Option<u32> {
     })
 }
 
+#[cfg(test)]
 fn best_video(
     videos: &[Video],
     title: &str,
     artist: &str,
     duration_ms: Option<f64>,
 ) -> Option<String> {
+    ranked_videos(videos, title, artist, duration_ms)
+        .into_iter()
+        .next()
+}
+
+fn ranked_videos(
+    videos: &[Video],
+    title: &str,
+    artist: &str,
+    duration_ms: Option<f64>,
+) -> Vec<String> {
     let want = title.to_lowercase();
     // Main artist: before "," "&" " x " " feat" (Spotify lists every artist).
     let lead = artist
@@ -300,6 +327,29 @@ fn best_video(
         .unwrap_or(&want)
         .trim()
         .to_owned();
+    // Every listed artist, full ("ved sharma") and short ("ved s"): label
+    // uploads often shorten the names in the title.
+    let names: Vec<String> = artist
+        .to_lowercase()
+        .split([',', '&'])
+        .flat_map(|a| a.split(" x ").map(str::to_owned).collect::<Vec<_>>())
+        .map(|a| {
+            a.split(" feat")
+                .next()
+                .unwrap_or_default()
+                .trim()
+                .to_owned()
+        })
+        .filter(|a| !a.is_empty())
+        .flat_map(|a| {
+            let mut words = a.split_whitespace();
+            let short = match (words.next(), words.next()) {
+                (Some(first), Some(last)) => last.chars().next().map(|c| format!("{first} {c}")),
+                _ => None,
+            };
+            std::iter::once(a.clone()).chain(short)
+        })
+        .collect();
     let score = |v: &Video| -> i32 {
         let t = v.title.to_lowercase();
         let mut s = 0;
@@ -308,7 +358,7 @@ fn best_video(
             // The artist's own channel is the strongest sign of the real video.
             if v.channel.to_lowercase().contains(&lead) {
                 s += 6;
-            } else if t.contains(&lead) {
+            } else if names.iter().any(|n| t.contains(n.as_str())) {
                 s += 3;
             } else {
                 s -= 6;
@@ -319,7 +369,11 @@ fn best_video(
         } else {
             s -= 4;
         }
-        if t.contains("official video") || t.contains("official music video") {
+        if t.contains("official video")
+            || t.contains("official music video")
+            || t.contains("full video")
+            || t.contains("video song")
+        {
             s += 3;
         } else if t.contains("visualizer")
             || t.contains("visualiser")
@@ -356,23 +410,37 @@ fn best_video(
         if t.contains("lyric") {
             s -= 1;
         }
+        // An audio upload is one still picture, not a video.
+        if (t.contains("(audio)")
+            || t.contains("official audio")
+            || t.contains("full audio")
+            || t.contains("audio song"))
+            && !want.contains("audio")
+        {
+            s -= 4;
+        }
         if let (Some(secs), Some(ms)) = (v.secs, duration_ms) {
             let diff = (secs as f64 - ms / 1000.0).abs();
             if diff <= 25.0 {
                 s += 2;
             } else if diff > 120.0 {
                 s -= 3;
+            } else if diff > 60.0 {
+                s -= 2;
             }
         }
         s
     };
-    videos
+    let mut fit: Vec<(i32, usize, &Video)> = videos
         .iter()
         .take(12)
-        .map(|v| (score(v), v))
-        .filter(|(s, _)| *s >= 3)
-        .max_by_key(|(s, _)| *s)
-        .map(|(_, v)| v.id.clone())
+        .enumerate()
+        .map(|(i, v)| (score(v), i, v))
+        .filter(|(s, _, _)| *s >= 3)
+        .collect();
+    // Best score first; on a tie YouTube's own order wins.
+    fit.sort_by_key(|f| (std::cmp::Reverse(f.0), f.1));
+    fit.into_iter().map(|(_, _, v)| v.id.clone()).collect()
 }
 
 #[cfg(test)]
@@ -411,6 +479,60 @@ mod video_tests {
     }
 
     #[test]
+    fn keeps_every_fitting_video_best_first() {
+        let list = [
+            v("lyric", "IYKYK (Lyric Video) - Jxggi", 156),
+            v("loop", "IYKYK - Jxggi | 1 HOUR LOOP", 3600),
+            v("real", "IYKYK (Official Video) - Jxggi", 156),
+        ];
+        assert_eq!(
+            ranked_videos(&list, "IYKYK", "Jxggi", Some(155_000.0)),
+            ["real", "lyric"]
+        );
+    }
+
+    #[test]
+    fn full_video_beats_the_audio_upload() {
+        // A label channel: the title shortens the artists ("Ved S").
+        let t = |id: &str, title: &str, secs: u32| Video {
+            id: id.into(),
+            title: title.into(),
+            channel: "T-Series".into(),
+            secs: Some(secs),
+        };
+        let list = [
+            t(
+                "full",
+                "Full Video: Malang (Title Track)| Aditya Roy Kapur | Ved S | Mohit S",
+                287,
+            ),
+            t(
+                "short",
+                "Malang: Title Song Video | Aditya Roy Kapur | Ved Sharma | Mohit S",
+                180,
+            ),
+            t(
+                "audio",
+                "Malang: Title Track (Audio) | Aditya Roy Kapur | Ved Sharma | Mohit S",
+                288,
+            ),
+            t(
+                "8k",
+                "Malang Title Track - 8K Video Song | Aditya Roy K | Ved S | Mohit S",
+                287,
+            ),
+        ];
+        let ranked = ranked_videos(
+            &list,
+            "Malang (Title Track) [From \"Malang\"]",
+            "Ved Sharma, Kunaal Vermaa",
+            Some(288_000.0),
+        );
+        assert_eq!(ranked.first().map(String::as_str), Some("full"));
+        assert_eq!(ranked.last().map(String::as_str), Some("audio"));
+    }
+
+    #[test]
     fn lengths_parse() {
         assert_eq!(parse_length("3:21"), Some(201));
         assert_eq!(parse_length("1:02:03"), Some(3723));
@@ -418,25 +540,58 @@ mod video_tests {
     }
 }
 
-/// [`music_video`] with an in-memory cache: one lookup per song per session.
+/// [`music_video`] with an in-memory cache (one search per song per session):
+/// the best video that can actually play inside Glowtune. `skip` holds videos
+/// the stage's player refused; they and any video YouTube won't embed are
+/// passed over for the next one that fits.
 pub async fn music_video_cached(
     title: &str,
     artist: &str,
     duration_ms: Option<f64>,
+    skip: &[String],
 ) -> Result<Option<String>, String> {
     use std::collections::HashMap;
     use std::sync::Mutex;
-    static CACHE: OnceLock<Mutex<HashMap<String, Option<String>>>> = OnceLock::new();
+    static CACHE: OnceLock<Mutex<HashMap<String, Vec<String>>>> = OnceLock::new();
+    // Embed checks already done this session: id → can play.
+    static PLAYS: OnceLock<Mutex<HashMap<String, bool>>> = OnceLock::new();
     let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    let plays = PLAYS.get_or_init(|| Mutex::new(HashMap::new()));
     let key = format!("{}\u{1f}{}", title.to_lowercase(), artist.to_lowercase());
-    if let Some(hit) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
-        return Ok(hit);
+    let hit = cache.lock().ok().and_then(|c| c.get(&key).cloned());
+    let ranked = match hit {
+        Some(r) => r,
+        None => {
+            let found = music_video(title, artist, duration_ms).await?;
+            if let Ok(mut c) = cache.lock() {
+                c.insert(key, found.clone());
+            }
+            found
+        }
+    };
+    if let Ok(mut p) = plays.lock() {
+        for id in skip {
+            p.insert(id.clone(), false);
+        }
     }
-    let found = music_video(title, artist, duration_ms).await?;
-    if let Ok(mut c) = cache.lock() {
-        c.insert(key, found.clone());
+    // A few tries at most, so a song with no playable video doesn't wait long.
+    for id in ranked.iter().filter(|id| !skip.contains(id)).take(4) {
+        let known = plays.lock().ok().and_then(|p| p.get(id).copied());
+        let ok = match known {
+            Some(ok) => ok,
+            None => {
+                let ok = embeddable(id).await;
+                if let Ok(mut p) = plays.lock() {
+                    p.insert(id.clone(), ok);
+                }
+                ok
+            }
+        };
+        if ok {
+            return Ok(Some(id.clone()));
+        }
     }
-    Ok(found)
+    Ok(None)
 }
 
 #[cfg(test)]

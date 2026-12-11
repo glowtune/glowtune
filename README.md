@@ -60,6 +60,7 @@ Glowtune follows whatever you play and puts it on your desktop: the album's colo
 - **A second key of your own** for any hotkey, and every mini player look can now seek and resume.
 - **Show on Discord is now on**, with the cover and a Get Glowtune button. Turn it off in Settings › Services.
 - **0.7.2:** resize anything from any edge or corner, the lyrics view keeps its own layout on every screen, and Reset layout is in the scene menu.
+- **0.7.3:** the music video background finds the real video more often and skips videos that can't play outside YouTube.
 
 Older versions are on the [releases page](../../releases).
 

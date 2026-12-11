@@ -610,14 +610,16 @@ async fn get_volume(shared: State<'_, Arc<Shared>>) -> Result<Option<f32>, Strin
     Ok(shared.media.volume())
 }
 
-/// YouTube id of the song's music video (scene video wallpaper), if one fits.
+/// YouTube id of the song's music video (scene video wallpaper), if one fits
+/// and can play inside Glowtune. `skip`: videos the player already refused.
 #[tauri::command]
 async fn music_video(
     title: String,
     artist: String,
     duration_ms: Option<f64>,
+    skip: Option<Vec<String>>,
 ) -> Result<Option<String>, String> {
-    search::music_video_cached(&title, &artist, duration_ms).await
+    search::music_video_cached(&title, &artist, duration_ms, &skip.unwrap_or_default()).await
 }
 
 /// A big copy of the current song's cover (glowart URL), if one is found.

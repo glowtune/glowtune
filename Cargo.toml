@@ -5,7 +5,7 @@ exclude = ["vendor/signalsmith-stretch"]
 
 [workspace.package]
 edition = "2024"
-version = "0.7.2"
+version = "0.7.3"
 license = "GPL-3.0-only"
 authors = ["Preet"]
 

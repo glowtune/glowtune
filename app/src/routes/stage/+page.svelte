@@ -748,16 +748,27 @@
   let videoReady = $state(false);
   let videoFrame: HTMLIFrameElement | undefined = $state();
   let synced: { pos: number; at: number } | null = null;
+  // Videos YouTube refused to play here (uploader switched embedding off):
+  // never tried again this session. A refusal bumps videoRetry for the next one.
+  const videoRefusedIds: string[] = [];
+  let videoRetry = $state(0);
+  let videoLoad = 0;
 
   $effect(() => {
     const key = songKey;
+    void videoRetry;
     if (!wantVideo || !key) {
       videoId = null;
       return;
     }
     const t = untrack(() => track);
     let stale = false;
-    invoke<string | null>("music_video", { title: t?.title ?? "", artist: t?.artist ?? "", durationMs: t?.durationMs ?? null })
+    invoke<string | null>("music_video", {
+      title: t?.title ?? "",
+      artist: t?.artist ?? "",
+      durationMs: t?.durationMs ?? null,
+      skip: [...videoRefusedIds],
+    })
       .then((id) => {
         if (stale) return;
         videoStart = Math.floor(np.positionAt() / 1000);
@@ -787,13 +798,34 @@
   function videoLoaded() {
     // Give the player a moment to wire up its message handler, then subscribe
     // to its events (state + current time) so we can loop and stay in sync.
+    // The frame stays hidden until the player says the video plays, so its
+    // "Video unavailable" page never shows; a player that stays silent is
+    // shown after a few seconds anyway.
+    const load = ++videoLoad;
     setTimeout(() => {
+      if (load !== videoLoad) return;
       videoFrame?.contentWindow?.postMessage(JSON.stringify({ event: "listening", id: "glowtune", channel: "widget" }), "*");
-      videoReady = true;
       videoCmd("mute");
       noCaptions();
-      syncVideo(true);
     }, 600);
+    setTimeout(() => {
+      if (load === videoLoad) showVideo();
+    }, 3000);
+  }
+  function showVideo() {
+    if (videoReady || !videoId) return;
+    videoReady = true;
+    syncVideo(true);
+  }
+  /** The player can't play this video here: drop it and look for the next. */
+  function videoRefused() {
+    if (!videoId) return;
+    if (!videoRefusedIds.includes(videoId)) videoRefusedIds.push(videoId);
+    videoLoad++;
+    videoReady = false;
+    synced = null;
+    videoId = null;
+    videoRetry++;
   }
   /** Our lyrics are the words on screen: switch YouTube's captions off even when
    * the viewer's YouTube settings force them on. */
@@ -826,20 +858,37 @@
   let lastFix = 0;
   function videoEvent(e: MessageEvent) {
     if (!videoFrame || e.source !== videoFrame.contentWindow || typeof e.data !== "string") return;
-    let msg: { event?: string; info?: { currentTime?: number; duration?: number; playerState?: number } | number };
+    let msg: {
+      event?: string;
+      info?: { currentTime?: number; duration?: number; playerState?: number; videoData?: { isPlayable?: boolean; errorCode?: unknown } } | number;
+    };
     try {
       msg = JSON.parse(e.data);
     } catch {
       return;
     }
     const info = msg.info;
+    if (msg.event === "onError") {
+      videoRefused();
+      return;
+    }
     if (msg.event === "onStateChange" && info === 0) {
       videoCmd("seekTo", [0, true]);
       videoCmd("playVideo");
       return;
     }
-    if (msg.event !== "infoDelivery" || typeof info !== "object" || !info) return;
+    if ((msg.event !== "infoDelivery" && msg.event !== "initialDelivery") || typeof info !== "object" || !info) return;
+    const data = info.videoData;
+    if (data && (data.isPlayable === false || data.errorCode)) {
+      videoRefused();
+      return;
+    }
     if (info.duration) videoDuration = info.duration;
+    if (!videoReady) {
+      // Playing (1) or buffering (3), or a real time: the video works here.
+      if (info.playerState === 1 || info.playerState === 3 || (info.currentTime ?? 0) > 0) showVideo();
+      return;
+    }
     if (info.playerState === 0) {
       videoCmd("seekTo", [0, true]);
       if (live) videoCmd("playVideo");
