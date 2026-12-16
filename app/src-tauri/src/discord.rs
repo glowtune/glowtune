@@ -41,6 +41,8 @@ const GET_GLOWTUNE: &str = "https://github.com/glowtune/glowtune/releases";
 enum Msg {
     Playing(bool),
     Changed,
+    /// The focus timer: (on a break, ends at unix ms), or over.
+    Focus(Option<(bool, u64)>),
 }
 
 pub struct Discord {
@@ -56,6 +58,7 @@ impl Discord {
                 let mut link: Option<Link> = None;
                 let mut shown: Option<Card> = None;
                 let mut playing = false;
+                let mut focus: Option<(bool, u64)> = None;
                 let mut tried: Option<Instant> = None;
                 let mut covers: HashMap<String, Option<String>> = HashMap::new();
                 loop {
@@ -71,12 +74,19 @@ impl Discord {
                             Err(_) => return,
                         }
                     };
-                    if let Some(Msg::Playing(p)) = msg {
-                        playing = p;
+                    match msg {
+                        Some(Msg::Playing(p)) => playing = p,
+                        Some(Msg::Focus(f)) => focus = f,
+                        _ => {}
                     }
                     let settings = crate::current_settings(&app);
-                    // Paused: no card, even if the snapshot hasn't caught up yet.
-                    let want = if playing && settings.discord_presence && !APP_ID.is_empty() {
+                    // Focusing: that card, playing or not. Paused: no card,
+                    // even if the snapshot hasn't caught up yet.
+                    let want = if !settings.discord_presence || APP_ID.is_empty() {
+                        None
+                    } else if let Some(f) = focus {
+                        Some(Card::focus(f, settings.discord_button))
+                    } else if playing {
                         card(&app, &settings, &mut covers)
                     } else {
                         None
@@ -125,6 +135,11 @@ impl Discord {
     pub fn changed(&self) {
         let _ = self.tx.send(Msg::Changed);
     }
+
+    /// Focus started, turned into its break, or ended.
+    pub fn focus(&self, focus: Option<(bool, u64)>) {
+        let _ = self.tx.send(Msg::Focus(focus));
+    }
 }
 
 /// What the profile card shows.
@@ -139,9 +154,25 @@ struct Card {
     duration_ms: Option<f64>,
     cover: Option<String>,
     button: bool,
+    /// A focus card instead of a song: (on a break, ends at unix ms).
+    focus: Option<(bool, u64)>,
 }
 
 impl Card {
+    fn focus(focus: (bool, u64), button: bool) -> Self {
+        Self {
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            source: String::new(),
+            started_ms: 0.0,
+            duration_ms: None,
+            cover: None,
+            button,
+            focus: Some(focus),
+        }
+    }
+
     /// Same card, allowing for clock wobble (a real seek moves `started_ms`).
     fn same(&self, other: &Card) -> bool {
         (self.started_ms - other.started_ms).abs() < SEEK_SLACK_MS
@@ -155,6 +186,20 @@ impl Card {
     }
 
     fn activity(&self) -> Value {
+        if let Some((on_break, ends)) = self.focus {
+            // "Playing Glowtune · Focusing · 14:00 left". The task stays private.
+            let mut a = json!({
+                "type": 0,
+                "details": if on_break { "On a break" } else { "Focusing" },
+                "state": if on_break { "Back soon" } else { "Do not disturb" },
+                "timestamps": { "end": ends },
+                "assets": { "large_image": LOGO, "large_text": "Glowtune" },
+            });
+            if self.button {
+                a["buttons"] = json!([{ "label": "Get Glowtune", "url": GET_GLOWTUNE }]);
+            }
+            return a;
+        }
         let mut a = json!({
             "type": 2, // Listening
             // The member list says "Listening to <song>", not "to Glowtune".
@@ -257,6 +302,7 @@ fn card(
         duration_ms: track.duration_ms,
         cover,
         button: settings.discord_button,
+        focus: None,
     })
 }
 
@@ -494,7 +540,18 @@ mod tests {
             duration_ms: Some(240_000.0),
             cover: None,
             button: true,
+            focus: None,
         }
+    }
+
+    #[test]
+    fn a_focus_card_counts_down_and_keeps_the_task_private() {
+        let a = Card::focus((false, 5_000_000), false).activity();
+        assert_eq!(a["details"], "Focusing");
+        assert_eq!(a["timestamps"]["end"], 5_000_000);
+        assert!(a.get("buttons").is_none());
+        let b = Card::focus((true, 5_000_000), false);
+        assert!(!b.same(&Card::focus((false, 5_000_000), false)));
     }
 
     #[test]

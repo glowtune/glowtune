@@ -9,10 +9,18 @@
 //! running in the tray, and the glow keeps following the music.
 
 mod adblock;
+pub mod agent_hook;
+mod agent_remote;
+mod agent_tools;
+mod agents;
 mod card;
+mod desk;
 mod discord;
+mod drop_ask;
 mod explicit;
 mod feedback;
+mod file_drop;
+mod focus_os;
 mod foreground;
 mod game_mode;
 mod glow;
@@ -26,12 +34,15 @@ mod lyrics_service;
 mod music_browser;
 mod native_lyrics;
 mod native_scene;
+mod notch;
 mod osd;
+mod planner;
 mod presets;
 mod resume;
 mod screens;
 mod search;
 mod services;
+mod session_window;
 mod settings;
 mod sleep;
 mod sound;
@@ -43,6 +54,7 @@ mod taskbar;
 mod theme_service;
 #[cfg(windows)]
 mod thumbbar;
+mod typing;
 mod update;
 #[cfg(windows)]
 mod wallpaper_layer;
@@ -160,6 +172,8 @@ pub(crate) struct AppSettings {
     /// Tray checkbox, kept in sync when lyrics are toggled from settings.
     lyrics_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
     stage_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    notch_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
+    desk_item: Mutex<Option<CheckMenuItem<tauri::Wry>>>,
 }
 
 #[derive(serde::Serialize)]
@@ -273,6 +287,9 @@ fn keep_owned(mut new: Settings, current: &Settings) -> Settings {
     new.last_seen_version.clone_from(&current.last_seen_version);
     new.discord_switched_on = current.discord_switched_on;
     new.intro_seen = current.intro_seen;
+    // The watched server has its own command (`agent_server_set`).
+    new.agent_server.clone_from(&current.agent_server);
+    new.agent_server_on = current.agent_server_on;
     new
 }
 
@@ -604,6 +621,122 @@ async fn lyrics_reset_position(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// One duck at a time.
+static DUCKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The music dips for a moment so the notch's ding or chime is heard over
+/// it, then comes back. Only if something plays and its volume can be read;
+/// if the volume was moved meanwhile, that choice stays.
+#[tauri::command]
+async fn notch_duck(app: AppHandle) {
+    use std::sync::atomic::Ordering;
+    if DUCKING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    duck_music(&app).await;
+    DUCKING.store(false, Ordering::SeqCst);
+}
+
+/// Where the music's volume is moved for a dip.
+#[derive(Clone, Copy)]
+enum Duck {
+    /// Sound effects on: the web player is heard through our own engine, so
+    /// its gain moves at once (no round trip to the page, the dip is in time).
+    Engine,
+    /// The web player's own volume.
+    Page,
+    /// Any other player, through Windows.
+    Media,
+}
+
+async fn duck_music(app: &AppHandle) {
+    // Down to a fifth, and held while the bell rings out (about 2.5 s).
+    const LOW: f32 = 0.2;
+    let shared = app.state::<Arc<Shared>>().inner().clone();
+    let (playing, web) = shared
+        .snapshot
+        .lock()
+        .map(|s| {
+            (
+                s.playback.status == "playing",
+                s.track.as_ref().is_some_and(|t| t.source == "Web player"),
+            )
+        })
+        .unwrap_or((false, false));
+    if !playing {
+        tracing::info!("notch: no dip (nothing playing)");
+        return;
+    }
+    let engine = app
+        .try_state::<sound::Sound>()
+        .is_some_and(|s| s.gain().is_some());
+    let how = match (web, engine) {
+        (true, true) => Duck::Engine,
+        (true, false) => Duck::Page,
+        _ => Duck::Media,
+    };
+    let Some(before) = duck_read(app, &shared, how).await.filter(|v| *v > 0.05) else {
+        tracing::info!("notch: no dip (volume can't be read or is already low)");
+        return;
+    };
+    let low = before * LOW;
+    duck_ramp(app, &shared, how, before, low, 3, 120).await;
+    tracing::info!("notch: music dipped {before:.2} -> {low:.2}");
+    tokio::time::sleep(Duration::from_millis(2300)).await;
+    // Moved by hand while it was down: leave it.
+    if duck_read(app, &shared, how)
+        .await
+        .is_some_and(|now| (now - low).abs() > 0.03)
+    {
+        tracing::info!("notch: volume moved during the dip, left as it is");
+        return;
+    }
+    duck_ramp(app, &shared, how, low, before, 8, 900).await;
+}
+
+async fn duck_read(app: &AppHandle, shared: &Arc<Shared>, how: Duck) -> Option<f32> {
+    match how {
+        Duck::Engine => app.try_state::<sound::Sound>()?.gain(),
+        Duck::Page => services::web_player(app, "state", None)
+            .await
+            .and_then(|s| s.volume)
+            .map(|v| v as f32),
+        Duck::Media => {
+            let m = shared.clone();
+            tauri::async_runtime::spawn_blocking(move || m.media.volume())
+                .await
+                .ok()
+                .flatten()
+        }
+    }
+}
+
+async fn duck_ramp(
+    app: &AppHandle,
+    shared: &Arc<Shared>,
+    how: Duck,
+    from: f32,
+    to: f32,
+    steps: u32,
+    ms: u64,
+) {
+    for i in 1..=steps {
+        let level = from + (to - from) * i as f32 / steps as f32;
+        match how {
+            Duck::Engine => {
+                if let Some(s) = app.try_state::<sound::Sound>() {
+                    s.set_gain(level);
+                }
+            }
+            Duck::Page => {
+                services::web_player(app, "volume", Some(f64::from(level))).await;
+            }
+            Duck::Media => shared.media.control(Control::SetVolume(level)),
+        }
+        tokio::time::sleep(Duration::from_millis(ms / u64::from(steps))).await;
+    }
+}
+
 /// Volume of the current player (0..1), if Windows exposes it for that app.
 #[tauri::command]
 async fn get_volume(shared: State<'_, Arc<Shared>>) -> Result<Option<f32>, String> {
@@ -804,6 +937,18 @@ fn apply_settings(app: &AppHandle, s: &Settings) -> tauri::Result<()> {
         shape_player(&w, &s.player_style, &s.player_size)?;
     }
     taskbar::apply(app, &s.taskbar_player)?;
+    notch::apply(app, s);
+    desk::apply(app, s);
+    if let Ok(item) = app.state::<AppSettings>().desk_item.lock()
+        && let Some(item) = item.as_ref()
+    {
+        item.set_checked(s.desk_glow)?;
+    }
+    if let Ok(item) = app.state::<AppSettings>().notch_item.lock()
+        && let Some(item) = item.as_ref()
+    {
+        item.set_checked(s.notch_enabled)?;
+    }
     hotkeys::set_enabled(app, s.hotkeys, &s.hotkey_extras);
     // "Turn on game mode by itself" may have changed.
     if let Some(g) = app.try_state::<game_mode::GameMode>() {
@@ -1212,6 +1357,90 @@ pub(crate) fn lyrics_window(app: &AppHandle) -> tauri::Result<tauri::WebviewWind
     Ok(window)
 }
 
+/// One choice of the tray menu or the notch's quick menu (same ids).
+/// `checked`: the new state of a check item; None flips the current one.
+fn tray_action(app: &AppHandle, id: &str, checked: Option<bool>) -> tauri::Result<()> {
+    match id {
+        "show" => show_player(app),
+        "lyrics" => {
+            let on = checked.unwrap_or(!current_settings(app).lyrics_on_desktop);
+            update_settings(app, |s| s.lyrics_on_desktop = on);
+            Ok(())
+        }
+        "stage" => {
+            let on = checked.unwrap_or(!current_settings(app).stage_enabled);
+            update_settings(app, |s| s.stage_enabled = on);
+            Ok(())
+        }
+        // Off, or on in a given place.
+        "scene:off" => {
+            update_settings(app, |s| s.stage_enabled = false);
+            Ok(())
+        }
+        "scene:window" | "scene:wallpaper" => {
+            let layer = &id["scene:".len()..];
+            update_settings(app, |s| {
+                s.stage_enabled = true;
+                s.stage_layer = layer.to_string();
+            });
+            Ok(())
+        }
+        // The check mark follows game mode itself, not the click.
+        "game-mode" => {
+            game_mode::toggle(app);
+            Ok(())
+        }
+        "desk-glow" => {
+            let on = checked.unwrap_or(!current_settings(app).desk_glow);
+            update_settings(app, |s| s.desk_glow = on);
+            Ok(())
+        }
+        "move-lyrics" => {
+            tauri::async_runtime::spawn(lyrics_move(true, app.clone()));
+            Ok(())
+        }
+        "settings" => show_settings(app),
+        "notch" => {
+            let on = checked.unwrap_or(!current_settings(app).notch_enabled);
+            update_settings(app, |s| s.notch_enabled = on);
+            Ok(())
+        }
+        "notch-shape:notch" | "notch-shape:island" => {
+            let shape = &id["notch-shape:".len()..];
+            update_settings(app, |s| s.notch_shape = shape.to_string());
+            Ok(())
+        }
+        "notch-hide" => {
+            notch::toggle(app);
+            Ok(())
+        }
+        id if id.starts_with("sleep:") => {
+            let minutes = id["sleep:".len()..].parse::<u32>().ok();
+            let view = sleep::set(app, minutes);
+            osd::show(app, osd::Toast::new("sleep", sleep::describe(&view)));
+            Ok(())
+        }
+        id if id.starts_with("service:") => {
+            match services::Service::from_id(&id["service:".len()..]) {
+                Some(service) => services::show(app, service),
+                None => Ok(()),
+            }
+        }
+        "quit" => {
+            app.exit(0);
+            Ok(())
+        }
+        _ => Ok(()),
+    }
+}
+
+/// The notch's quick menu: the tray's choices, run the same way. Async:
+/// most choices can make a window, and that deadlocks in a sync command.
+#[tauri::command]
+async fn notch_action(id: String, app: AppHandle) -> Result<(), String> {
+    tray_action(&app, &id, None).map_err(|e| e.to_string())
+}
+
 fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let lyrics_on = app
         .state::<AppSettings>()
@@ -1236,6 +1465,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .unwrap_or(false);
     let scene =
         CheckMenuItem::with_id(app, "stage", "Desktop scene", true, stage_on, None::<&str>)?;
+    let notch_on = current_settings(app).notch_enabled;
+    let notch = CheckMenuItem::with_id(app, "notch", "Notch", true, notch_on, None::<&str>)?;
+    let desk = CheckMenuItem::with_id(
+        app,
+        "desk-glow",
+        "Glow on the desktop",
+        true,
+        current_settings(app).desk_glow,
+        None::<&str>,
+    )?;
     let move_lyrics = MenuItem::with_id(
         app,
         "move-lyrics",
@@ -1294,6 +1533,8 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
             &show,
             &services,
             &scene,
+            &notch,
+            &desk,
             &lyrics,
             &move_lyrics,
             &sleep,
@@ -1309,7 +1550,15 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     if let Ok(mut slot) = app.state::<AppSettings>().stage_item.lock() {
         *slot = Some(scene.clone());
     }
+    if let Ok(mut slot) = app.state::<AppSettings>().notch_item.lock() {
+        *slot = Some(notch.clone());
+    }
     let scene_item = scene.clone();
+    let notch_item = notch.clone();
+    if let Ok(mut slot) = app.state::<AppSettings>().desk_item.lock() {
+        *slot = Some(desk.clone());
+    }
+    let desk_item = desk.clone();
     game_mode::set_tray_item(game.clone());
 
     let lyrics_item = lyrics.clone();
@@ -1318,47 +1567,16 @@ fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(move |app, event| {
-            let result = match event.id().as_ref() {
-                "show" => show_player(app),
-                "lyrics" => {
-                    let on = lyrics_item.is_checked().unwrap_or(true);
-                    update_settings(app, |s| s.lyrics_on_desktop = on);
-                    Ok(())
-                }
-                "stage" => {
-                    let on = scene_item.is_checked().unwrap_or(false);
-                    update_settings(app, |s| s.stage_enabled = on);
-                    Ok(())
-                }
-                // The check mark follows game mode itself, not the click.
-                "game-mode" => {
-                    game_mode::toggle(app);
-                    Ok(())
-                }
-                "move-lyrics" => {
-                    tauri::async_runtime::spawn(lyrics_move(true, app.clone()));
-                    Ok(())
-                }
-                "settings" => show_settings(app),
-                id if id.starts_with("sleep:") => {
-                    let minutes = id["sleep:".len()..].parse::<u32>().ok();
-                    let view = sleep::set(app, minutes);
-                    osd::show(app, osd::Toast::new("sleep", sleep::describe(&view)));
-                    Ok(())
-                }
-                id if id.starts_with("service:") => {
-                    match services::Service::from_id(&id["service:".len()..]) {
-                        Some(service) => services::show(app, service),
-                        None => Ok(()),
-                    }
-                }
-                "quit" => {
-                    app.exit(0);
-                    Ok(())
-                }
-                _ => Ok(()),
+            let id = event.id().as_ref();
+            // A check item has already flipped its mark: that's the new state.
+            let checked = match id {
+                "lyrics" => lyrics_item.is_checked().ok(),
+                "stage" => scene_item.is_checked().ok(),
+                "notch" => notch_item.is_checked().ok(),
+                "desk-glow" => desk_item.is_checked().ok(),
+                _ => None,
             };
-            if let Err(e) = result {
+            if let Err(e) = tray_action(app, id, checked) {
                 tracing::error!("tray action failed: {e}");
             }
         })
@@ -1450,6 +1668,55 @@ pub fn run() {
             resume::resume_last,
             game_mode::game_mode,
             game_mode::set_game_mode,
+            notch::notch_rect,
+            desk::desk_rect,
+            desk::desk_grab,
+            desk::desk_home,
+            desk::desk_dock,
+            agents::agent_open,
+            drop_ask::drop_continue,
+            desk::desk_pull,
+            desk::desk_drop,
+            notch::notch_view,
+            notch::notch_hide,
+            notch::notch_grab,
+            notch::notch_menu,
+            notch::notch_keyboard,
+            notch::notch_sound,
+            notch::notch_sound_level,
+            notch_duck,
+            planner::planner_get,
+            planner::todo_add,
+            planner::todo_set,
+            planner::todo_remove,
+            planner::todo_clear_done,
+            planner::reminder_add,
+            planner::reminder_remove,
+            planner::alert_answer,
+            planner::focus_start,
+            planner::focus_stop,
+            planner::focus_break_now,
+            planner::focus_back,
+            agents::agents_get,
+            agents::agent_ack,
+            agents::agent_answer,
+            agents::agents_clear_done,
+            agents::agents_hook_status,
+            agents::agents_hook_install,
+            agent_tools::agent_tools_status,
+            agent_remote::agent_server_status,
+            agent_remote::agent_server_set,
+            agent_tools::agent_tool_install,
+            agent_tools::agent_own_command,
+            agent_tools::local_ai_status,
+            agent_tools::copy_text,
+            drop_ask::drop_files,
+            drop_ask::drop_answerers,
+            drop_ask::drop_ask,
+            drop_ask::drop_ask_stop,
+            drop_ask::drop_reveal,
+            drop_ask::drop_note,
+            notch_action,
             welcome::welcome_sound,
             get_state,
             get_lyrics,
@@ -1612,8 +1879,17 @@ pub fn run() {
                 current: Mutex::new(settings),
                 lyrics_item: Mutex::new(None),
                 stage_item: Mutex::new(None),
+                notch_item: Mutex::new(None),
+                desk_item: Mutex::new(None),
             });
             build_tray(app.handle())?;
+            notch::start(app.handle());
+            desk::start(app.handle());
+            planner::start(app.handle(), app.path().app_config_dir()?);
+            agents::start(app.handle());
+            agent_remote::start(app.handle());
+            notch::apply(app.handle(), &current_settings(app.handle()));
+            desk::apply(app.handle(), &current_settings(app.handle()));
             {
                 let s = current_settings(app.handle());
                 hotkeys::start(app.handle(), s.hotkeys, &s.hotkey_extras);
@@ -1671,6 +1947,10 @@ pub fn run() {
         #[cfg(windows)]
         if let RunEvent::Exit = event {
             wallpaper_layer::resume_others_now();
+        }
+        // The SSH watch of a server ends with us.
+        if let RunEvent::Exit = event {
+            agent_remote::stop();
         }
         // Closing the last window keeps Glowtune running in the tray.
         // Only "Quit" (an explicit exit code) really exits.

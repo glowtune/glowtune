@@ -46,6 +46,7 @@ Remove-Item $stage -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Force "$stage/Assets" | Out-Null
 Copy-Item $exe "$stage/glowtune.exe"
 Copy-Item "$root/LICENSE" "$stage/LICENSE.txt"
+Copy-Item "$root/THIRD-PARTY-NOTICES.md" "$stage/THIRD-PARTY-NOTICES.txt"
 $icons = "$root/app/src-tauri/icons"
 Copy-Item "$icons/Square150x150Logo.png" "$stage/Assets/Square150x150Logo.png"
 Copy-Item "$icons/Square44x44Logo.png"   "$stage/Assets/Square44x44Logo.png"
@@ -57,8 +58,10 @@ $manifest = @"
 <Package
   xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
   xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:uap3="http://schemas.microsoft.com/appx/manifest/uap/windows10/3"
+  xmlns:desktop="http://schemas.microsoft.com/appx/manifest/desktop/windows10"
   xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
-  IgnorableNamespaces="uap rescap">
+  IgnorableNamespaces="uap uap3 desktop rescap">
   <Identity Name="$(& $esc $IdentityName)" Publisher="$(& $esc $Publisher)" Version="$version" ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>$(& $esc $DisplayName)</DisplayName>
@@ -81,6 +84,15 @@ $manifest = @"
         Square150x150Logo="Assets\Square150x150Logo.png"
         Square44x44Logo="Assets\Square44x44Logo.png">
       </uap:VisualElements>
+      <Extensions>
+        <!-- AI tools run glowtune.exe with the agent-hook option through this
+             alias (the install folder itself can't be run from outside). -->
+        <uap3:Extension Category="windows.appExecutionAlias" Executable="glowtune.exe" EntryPoint="Windows.FullTrustApplication">
+          <uap3:AppExecutionAlias>
+            <desktop:ExecutionAlias Alias="glowtune.exe" />
+          </uap3:AppExecutionAlias>
+        </uap3:Extension>
+      </Extensions>
     </Application>
   </Applications>
   <Capabilities>

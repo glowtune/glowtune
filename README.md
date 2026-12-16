@@ -50,6 +50,14 @@ Glowtune follows whatever you play and puts it on your desktop: the album's colo
 
 **Stays out of the way.** Start a full-screen game and Glowtune goes light by itself. Cover the scene with a window and it sleeps. Pause the music and it does nothing at all.
 
+## New in 0.8
+
+- **The notch.** A small black notch at the top of your screen: the cover and beat, a peek with the song's name, and a little player when you rest the cursor on it (drag to seek, volume, the line being sung). On by default; Ctrl+Alt+I hides it.
+- **Your AI coding tools on the notch.** Claude Code, Codex and Antigravity (and Gemini CLI, Copilot CLI and Cursor) show what they're doing as moons around Glow, and Allow / Deny cards appear right on the notch. Open terminal brings a session's window forward. Your own AI, and one on a server over your own SSH, can show up too.
+- **Drop a file on Glow** and ask a quick question: Claude Code, Codex, Antigravity or a model on your PC answers. Continue in… carries on in a terminal chat.
+- **To-do, Reminders and Focus** in the notch, with Windows Do not disturb while you focus.
+- **Glow on the desktop (off by default):** drag it, throw it, pet it, and send it back into the notch.
+
 ## New in 0.7
 
 - **Each screen its own look.** With more than one monitor, every screen can have its own background, lyric style, clock, album card, dock, colours and glow. Settings › Desktop scene › Your screens.
@@ -157,10 +165,12 @@ These projects showed what music on a screen can feel like. Glowtune's code, des
 - [JIZURA](https://github.com/852wa/JIZURA): lyric-video motion, behind Shards, Code, Melt and Tags.
 - Spotify's full-screen lyrics, which set the bar.
 
+The notch is built on code from [Coucou](https://github.com/Louis-CFM/coucou) by Louis Raillé (MIT): its never-focused notch window, the bridge that lets the notch see and answer AI coding agents, and the animation engine behind Glow. Thank you for making it open source. Only the code is used; Glow, its sounds and Glowtune's look are our own, and Glowtune isn't made or endorsed by Coucou's author. The full notice is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
 Built with [Tauri](https://tauri.app), [Svelte](https://svelte.dev) and [wgpu](https://wgpu.rs). Lyrics from [LRCLIB](https://lrclib.net), NetEase and KuGou; artwork from the [iTunes Search API](https://performance-partners.apple.com/search-api). Ad blocking by Brave's [adblock-rust](https://github.com/brave/adblock-rust) with the [EasyList](https://easylist.to) and [uBlock Origin](https://github.com/uBlockOrigin/uAssets) lists, under their own licenses. Automix stretches tempo with [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch).
 
 Demo footage: "Green" written and performed by Robin Skinner (Cavetown), piano by Rachel Lyon; official music video by Guy Larsen and Taha Khan, a Penny4 production. Excerpts were trimmed, reframed and edited. [Source](https://commons.wikimedia.org/wiki/File:Cavetown_-_Green.webm), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The videos were made with [Remotion](https://www.remotion.dev); their source is in [`video/`](video/).
 
 ## License
 
-[GPL-3.0](LICENSE): you can use, change and share Glowtune, but anything you build from its code and share must also be open source under GPL-3.0. Glowtune is an independent project, not affiliated with or endorsed by Spotify, Apple, Google / YouTube or SoundCloud. You need your own account for each service and must follow its terms.
+[GPL-3.0](LICENSE): you can use, change and share Glowtune, but anything you build from its code and share must also be open source under GPL-3.0. Glowtune is an independent project, not affiliated with or endorsed by Spotify, Apple, Google / YouTube, SoundCloud, or the makers of the AI tools the notch works with (Anthropic, OpenAI, Google, GitHub, Cursor and others). Their names and logos belong to them and are used only to show which tool is which. You need your own account for each service and must follow its terms.

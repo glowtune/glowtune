@@ -72,7 +72,7 @@ impl Channel {
 
 /// True when running from an MSIX package (the Microsoft Store copy).
 #[cfg(windows)]
-fn packaged() -> bool {
+pub(crate) fn packaged() -> bool {
     use windows::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
     use windows::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
     let mut len = 0u32;
@@ -82,7 +82,7 @@ fn packaged() -> bool {
 }
 
 #[cfg(not(windows))]
-fn packaged() -> bool {
+pub(crate) fn packaged() -> bool {
     false
 }
 

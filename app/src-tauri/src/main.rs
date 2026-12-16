@@ -2,5 +2,13 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
+    // Claude Code runs us as its hook relay: hand the event over and exit,
+    // without starting the app.
+    match std::env::args().nth(1).as_deref() {
+        Some("--agent-hook") => glowtune_lib::agent_hook::main(),
+        // Your own AI telling the notch what it's doing.
+        Some("--agent") => glowtune_lib::agent_hook::own_main(),
+        _ => {}
+    }
     glowtune_lib::run()
 }

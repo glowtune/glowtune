@@ -24,6 +24,7 @@ export const SECTION_NAMES: Record<string, string> = {
   themes: "Themes",
   store: "Store",
   player: "Player",
+  notch: "Notch",
   listening: "Listening",
   keys: "Hotkeys",
   feedback: "Feedback",
@@ -106,6 +107,15 @@ export const SETTINGS: SettingEntry[] = [
   { section: "player", name: "Taskbar player", words: "taskbar bar bottom" },
   { section: "player", name: "Player look", label: "Look", words: "glass disc card pill lyric clear mini player style" },
   { section: "player", name: "Keep player on top", words: "always on top pin float" },
+  // Notch
+  { section: "notch", name: "Notch", words: "notch island top dynamic mac menu bar mini player hover peek" },
+  { section: "notch", name: "Notch shape", label: "Notch", words: "island rounded pill shape" },
+  { section: "notch", name: "Who sits in the notch", words: "glow buddy character vinyl cover" },
+  { section: "notch", name: "AI agents", words: "claude code codex antigravity gemini copilot cursor connect hooks agent permission" },
+  { section: "notch", name: "Ding when it's done", words: "bell sound agent finished your turn" },
+  { section: "notch", name: "Glow on the desktop", words: "desktop pet buddy float corner moons agents bubble throw drag" },
+  { section: "notch", name: "Typing pace", words: "wpm words per minute speed keyboard typing meter" },
+  { section: "notch", name: "Rest your eyes", words: "break reminder 20 seconds eyes look away stretch" },
   // Listening
   { section: "listening", name: "Listening stats", words: "stats wrapped top songs artists hours played history" },
   { section: "listening", name: "Keep listening history", words: "history log delete privacy" },

@@ -103,8 +103,20 @@ export async function drawLyricCard(c: CardInput): Promise<Blob> {
     const iw = img.naturalWidth * k;
     const ih = img.naturalHeight * k;
     ctx.save();
-    ctx.filter = "blur(70px) saturate(1.5)";
-    ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih);
+    if (Reflect.has(ctx, "filter")) {
+      ctx.filter = "blur(70px) saturate(1.5)";
+      ctx.drawImage(img, (W - iw) / 2, (H - ih) / 2, iw, ih);
+    } else {
+      // Safari's engine (macOS) has no canvas filters: blur by way of a tiny
+      // copy stretched back smoothly.
+      const tiny = document.createElement("canvas");
+      tiny.width = tiny.height = 16;
+      const t = tiny.getContext("2d")!;
+      t.imageSmoothingQuality = "high";
+      t.drawImage(img, 0, 0, 16, 16);
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(tiny, (W - iw) / 2, (H - ih) / 2, iw, ih);
+    }
     ctx.restore();
   }
   ctx.fillStyle = "rgba(10, 8, 16, 0.55)";

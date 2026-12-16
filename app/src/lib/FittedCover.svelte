@@ -24,6 +24,17 @@
   let layers: Layer[] = $state([]);
   let made = 0;
 
+  /** Safari's engine (macOS) has no canvas filters: darken by painting black
+   *  over what's drawn (its see-through parts stay see-through). */
+  function darken(c: CanvasRenderingContext2D, w: number, h: number, bright: number) {
+    if (bright >= 1) return;
+    c.save();
+    c.globalCompositeOperation = "source-atop";
+    c.fillStyle = `rgba(0,0,0,${1 - bright})`;
+    c.fillRect(0, 0, w, h);
+    c.restore();
+  }
+
   async function bake(url: string, bright: number): Promise<Omit<Layer, "id">> {
     const img = new Image();
     img.decoding = "async";
@@ -40,9 +51,11 @@
     fit.width = Math.max(1, Math.round(w * k));
     fit.height = Math.max(1, Math.round(h * k));
     const f = fit.getContext("2d")!;
-    if (bright !== 1) f.filter = `brightness(${bright})`;
+    const filters = Reflect.has(f, "filter");
+    if (bright !== 1 && filters) f.filter = `brightness(${bright})`;
     f.drawImage(img, 0, 0, fit.width, fit.height);
-    f.filter = "none";
+    if (filters) f.filter = "none";
+    else darken(f, fit.width, fit.height, bright);
     f.globalCompositeOperation = "destination-in";
     const g = f.createLinearGradient(0, 0, fit.width, 0);
     g.addColorStop(0, "rgba(0,0,0,0)");
@@ -57,9 +70,21 @@
     const big = document.createElement("canvas");
     big.width = big.height = 128;
     const b = big.getContext("2d")!;
-    b.filter = "blur(2.4px) saturate(1.25) brightness(0.55)";
     const side = Math.min(w, h);
-    b.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 128, 128);
+    if (filters) {
+      b.filter = "blur(2.4px) saturate(1.25) brightness(0.55)";
+      b.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 128, 128);
+    } else {
+      // No filters: blur by way of a 32 px copy stretched back smoothly.
+      const tiny = document.createElement("canvas");
+      tiny.width = tiny.height = 32;
+      const t = tiny.getContext("2d")!;
+      t.imageSmoothingQuality = "high";
+      t.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 32, 32);
+      b.imageSmoothingQuality = "high";
+      b.drawImage(tiny, 0, 0, 128, 128);
+      darken(b, 128, 128, 0.55);
+    }
     const fill = document.createElement("canvas");
     fill.width = fill.height = 96;
     fill.getContext("2d")!.drawImage(big, 16, 16, 96, 96, 0, 0, 96, 96);

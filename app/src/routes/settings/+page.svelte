@@ -38,6 +38,15 @@
     playerStyle: string;
     playerSize: string;
     taskbarPlayer: string;
+    notchEnabled: boolean;
+    notchShape: string;
+    notchBuddy: string;
+    agentDing: boolean;
+    deskGlow: boolean;
+    typingPace: boolean;
+    deskBreaks: boolean;
+    agentServer: string;
+    agentServerOn: boolean;
     glowHideFullscreen: boolean;
     blockAds: boolean;
     activeTheme: string;
@@ -79,7 +88,7 @@
   type Range = "week" | "month" | "year" | "all";
   type Monitor = { name: string; primary: boolean; width: number; height: number };
   type LyricsInfo = { status: string; offsetMs: number; source?: string; lines?: { timeMs: number; text: string }[] };
-  type SectionId = "lyrics" | "scene" | "glow" | "game" | "sound" | "services" | "themes" | "store" | "player" | "listening" | "keys" | "feedback" | "about";
+  type SectionId = "lyrics" | "scene" | "glow" | "game" | "sound" | "services" | "themes" | "store" | "player" | "notch" | "listening" | "keys" | "feedback" | "about";
 
   const SECTIONS: { id: SectionId; name: string; icon: string; words: string }[] = [
     { id: "lyrics", name: "Lyrics", icon: "M4 6h16M4 12h10M4 18h13", words: "lyrics desktop timing sync offset style karaoke flow animation rise still position top middle bottom size font" },
@@ -91,6 +100,7 @@
     { id: "themes", name: "Themes", icon: "M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.1-4-7.5-9-7.5z", words: "themes colors appearance fonts glass corners import export" },
     { id: "store", name: "Store", icon: "M3 8h18v13H3zM3 12h18M7 8V3h10v5M8 15v3M16 15v3", words: "store crate themes scene looks presets extensions install free" },
     { id: "player", name: "Player", icon: "M4 15h16v5H4zM8 4v8M16 4v8", words: "player mini on top" },
+    { id: "notch", name: "Notch", icon: "M3 4h18M7 4v3a3 3 0 0 0 3 3h4a3 3 0 0 0 3-3V4M12 14v.01M8 17h8M6 20h12", words: "notch island top glow buddy vinyl agents ai claude code codex antigravity gemini copilot cursor hooks ding own ai" },
     { id: "listening", name: "Listening", icon: "M4 20V10M9 20V4M14 20v-7M19 20v-11", words: "listening stats history wrapped top songs artists hours played" },
     { id: "keys", name: "Hotkeys", icon: "M3 7h18v10H3zM7 11h.01M11 11h.01M15 11h.01M7 14h10", words: "hotkeys shortcuts keyboard keys play pause next volume presets sleep timer open settings options ctrl alt o" },
     { id: "feedback", name: "Feedback", icon: "M4 5h16v11H9l-5 4zM8 9h8M8 12h5", words: "feedback send message bug report complaint idea feature request review rate help contact support email" },
@@ -131,6 +141,21 @@
   /** Why the floating lyrics are hidden right now (lyrics_gate). */
   let lyricsHint = $state<{ reason: string; text: string } | null>(null);
   let error = $state("");
+  /** Claude Code's hooks: are ours in its settings (null = no user folder). */
+  let agentHook = $state<{ installed: boolean; found: boolean; stale: boolean; settingsPath: string } | null>(null);
+  let agentBusy = $state(false);
+  let agentError = $state("");
+  /** The other AI tools (Codex, Gemini CLI, ...): found, connected. */
+  type ToolStatus = { id: string; name: string; found: boolean; installed: boolean; stale: boolean; approvals: boolean; note: string };
+  let tools = $state<ToolStatus[]>([]);
+  let toolError = $state("");
+  // Codex and Antigravity always show; the rest only once connected, or under "More tools".
+  const MAIN_TOOLS = ["codex", "antigravity"];
+  let moreTools = $state(false);
+  const shownTools = $derived(
+    tools.filter((t) => MAIN_TOOLS.includes(t.id) || t.installed || moreTools).sort((a, b) => Number(!MAIN_TOOLS.includes(a.id)) - Number(!MAIN_TOOLS.includes(b.id))),
+  );
+  const hiddenTools = $derived(tools.filter((t) => !MAIN_TOOLS.includes(t.id) && !t.installed && !moreTools));
   let blocked = $state(0);
   let rules = $state<number | null>(null);
   let version = $state("");
@@ -222,6 +247,8 @@
     np.start();
     updates.start();
     invoke<Settings>("get_settings").then((v) => (s = v));
+    invoke<typeof agentHook>("agents_hook_status").then((v) => (agentHook = v)).catch(() => {});
+    invoke<ToolStatus[]>("agent_tools_status").then((v) => (tools = v)).catch(() => {});
     invoke<Monitor[]>("list_monitors").then((m) => (monitors = m));
     invoke<LyricsInfo>("get_lyrics").then((l) => (lyrics = l));
     invoke<number>("adblock_stats").then((n) => (blocked = n)).catch(() => {});
@@ -250,6 +277,33 @@
       unTab.then((f) => f());
     };
   });
+
+  /** Adds or removes our hooks in Claude Code's settings (only from this click). */
+  async function setAgentHook(on: boolean) {
+    agentBusy = true;
+    try {
+      agentHook = await invoke<typeof agentHook>("agents_hook_install", { on });
+      agentError = "";
+    } catch (e) {
+      agentError = String(e);
+    } finally {
+      agentBusy = false;
+    }
+  }
+
+  /** Connects or disconnects another AI tool (only from this click). */
+  async function setTool(id: string, on: boolean) {
+    agentBusy = true;
+    try {
+      const t = await invoke<ToolStatus>("agent_tool_install", { id, on });
+      tools = tools.map((x) => (x.id === id ? t : x));
+      toolError = "";
+    } catch (e) {
+      toolError = String(e);
+    } finally {
+      agentBusy = false;
+    }
+  }
 
   /** Apply now, but coalesce rapid slider moves into one save every 120 ms. */
   function commit() {
@@ -1029,6 +1083,165 @@
                 <span class="sr">Keep player on top</span>
               </label>
             </div>
+          </div>
+        {:else if section === "notch"}
+          <div class="card">
+            <div class="row">
+              <div>
+                <h3>Notch</h3>
+                <p class="hint">A small black notch at the top of your main screen. It shows the song, and opens into a little player when you rest the cursor on it. Ctrl+Alt+I hides it and brings it back. It steps aside over full-screen apps and while the desktop scene runs behind your windows.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" bind:checked={s.notchEnabled} onchange={commit} />
+                <span aria-hidden="true"></span>
+                <span class="sr">Notch</span>
+              </label>
+            </div>
+            {#if s.notchEnabled}
+              <div class="chips" role="radiogroup" aria-label="Notch shape">
+                {#each [{ id: "notch", name: "Notch" }, { id: "island", name: "Island" }] as st}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchShape === st.id}
+                    class:on={s.notchShape === st.id}
+                    onclick={() => {
+                      if (s) s.notchShape = st.id;
+                      commit();
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
+              <p class="hint">Who sits in the notch</p>
+              <div class="chips" role="radiogroup" aria-label="Who sits in the notch">
+                {#each [{ id: "glow", name: "Glow" }, { id: "vinyl", name: "Vinyl" }, { id: "none", name: "Just the cover" }] as st}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchBuddy === st.id}
+                    class:on={s.notchBuddy === st.id}
+                    onclick={() => {
+                      if (s) s.notchBuddy = st.id;
+                      commit();
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
+            {/if}
+          </div>
+          <div class="card">
+            <h3>AI agents</h3>
+            {#if s.notchEnabled}
+              <p class="hint">See what your AI coding tools are doing from the notch: what they're working on, when they finish, and their questions and permission asks.</p>
+          {#if agentHook}
+            <div class="row">
+              <div>
+                <h3 class="sub">Claude Code</h3>
+                {#if agentHook.installed && agentHook.stale}
+                  <p class="hint">Connected to another copy of Glowtune, or set up by an older version. Reconnect so Claude Code talks to this one.</p>
+                {:else if agentHook.installed}
+                  <p class="hint">Connected. The notch shows what Claude Code is doing and asks you before it runs something. Claude Code sessions you start from now on use it.</p>
+                {:else if agentHook.found}
+                  <p class="hint">Show what Claude Code is doing in the notch, and answer its permission asks from there. We add a few lines to Claude Code's settings and keep a copy of the old file next to it. Nothing it does leaves this PC.</p>
+                {:else}
+                  <p class="hint">Claude Code isn't on this PC yet. Once it is, you can connect it here.</p>
+                {/if}
+              </div>
+              {#if agentHook.installed && agentHook.stale}
+                <div class="stepper">
+                  <button disabled={agentBusy} onclick={() => setAgentHook(true)}>Reconnect</button>
+                  <button disabled={agentBusy} onclick={() => setAgentHook(false)}>Disconnect</button>
+                </div>
+              {:else if agentHook.installed || agentHook.found}
+                <button class="open" disabled={agentBusy} onclick={() => setAgentHook(!agentHook?.installed)}>{agentHook.installed ? "Disconnect" : "Connect Claude Code"}</button>
+              {/if}
+            </div>
+            {#if agentError}<p class="error" role="alert">{agentError}</p>{/if}
+            {#each shownTools as t (t.id)}
+              <div class="row">
+                <div>
+                  <h3 class="sub">{t.name}</h3>
+                  {#if t.installed && t.stale}
+                    <p class="hint">Connected to another copy of Glowtune. Reconnect so {t.name} talks to this one.</p>
+                  {:else if t.installed}
+                    <p class="hint">
+                      Connected. {t.approvals ? "The notch shows what it's doing and can answer its permission asks." : "The notch shows what it's doing; it still asks for permission in its own window."}
+                      {t.note}
+                    </p>
+                  {:else if t.found}
+                    <p class="hint">Show what {t.name} is doing in the notch. We add a few lines to its settings and keep a copy of the old file next to it. Nothing leaves this PC.</p>
+                  {:else}
+                    <p class="hint">Not on this PC.</p>
+                  {/if}
+                </div>
+                {#if t.installed && t.stale}
+                  <div class="stepper">
+                    <button disabled={agentBusy} onclick={() => setTool(t.id, true)}>Reconnect</button>
+                    <button disabled={agentBusy} onclick={() => setTool(t.id, false)}>Disconnect</button>
+                  </div>
+                {:else if t.installed || t.found}
+                  <button class="open" disabled={agentBusy} onclick={() => setTool(t.id, !t.installed)}>{t.installed ? "Disconnect" : "Connect"}</button>
+                {/if}
+              </div>
+            {/each}
+            {#if hiddenTools.length}
+              <button class="link" onclick={() => (moreTools = true)}>More tools: {hiddenTools.map((t) => t.name).join(", ")}</button>
+            {/if}
+            {#if toolError}<p class="error" role="alert">{toolError}</p>{/if}
+            {#if agentHook.installed || tools.some((t) => t.installed)}
+              <div class="row">
+                <div>
+                  <h3 class="sub">Ding when it's done</h3>
+                  <p class="hint">A small bell when an agent finishes and it's your turn.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={s.agentDing} onchange={commit} />
+                  <span aria-hidden="true"></span>
+                  <span class="sr">Ding when it's done</span>
+                </label>
+              </div>
+            {/if}
+          {/if}
+            {:else}
+              <p class="hint">Turn the notch on to see your AI coding tools there.</p>
+            {/if}
+          </div>
+          <div class="card">
+            <div class="row">
+              <div>
+                <h3>Glow on the desktop</h3>
+                <p class="hint">Glow floats near a corner of your screen. Its moons are your AI agents, and it tells you when one is done or needs you. Drag it anywhere or throw it, hold to pet it, double-click to send it back to its spot, and drop a file on it to ask about it. It steps aside over full-screen games and videos, and in game mode.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" bind:checked={s.deskGlow} onchange={commit} />
+                <span aria-hidden="true"></span>
+                <span class="sr">Glow on the desktop</span>
+              </label>
+            </div>
+            {#if s.deskGlow}
+              <div class="row">
+                <div>
+                  <h3 class="sub">Typing pace</h3>
+                  <p class="hint">Shows your words per minute under Glow while you type, and your best today. We count key presses only, never which keys, and keep nothing but today's best.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={s.typingPace} onchange={commit} />
+                  <span aria-hidden="true"></span>
+                  <span class="sr">Typing pace</span>
+                </label>
+              </div>
+              {#if s.typingPace}
+              <div class="row">
+                <div>
+                  <h3 class="sub">Rest your eyes</h3>
+                  <p class="hint">After about 50 minutes of steady typing, Glow asks you to look away for 20 seconds.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={s.deskBreaks} onchange={commit} />
+                  <span aria-hidden="true"></span>
+                  <span class="sr">Rest your eyes</span>
+                </label>
+              </div>
+              {/if}
+            {/if}
           </div>
         {:else if section === "listening"}
           <div class="chips" role="radiogroup" aria-label="Time range">

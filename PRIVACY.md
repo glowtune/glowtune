@@ -65,6 +65,28 @@ Glowtune reads what's playing from Windows' media controls: the title, artist, a
 - **Wallpaper Engine and Lively Wallpaper:** while Glowtune's scene is your wallpaper on every screen, Glowtune asks them to pause through their own command-line controls, and to play again when it's done. Their settings aren't changed.
 - **Game mode** checks whether the window in front fills the screen. It doesn't look at what's in it.
 
+## AI agents on the notch
+When you connect an AI coding tool (for example Claude Code) in Settings, the notch shows what it's doing and lets you answer its questions.
+- **Only on your click.** Glowtune adds a few entries to that tool's own settings file, after saving a dated backup next to it. Disconnect removes only Glowtune's entries.
+- **It stays on your PC.** The tool hands each event to Glowtune through a private channel on your PC that only your Windows account can open; nothing else on the network can reach it.
+- **Memory only.** The commands, file names and questions the notch shows are kept in memory while the agent works, then forgotten. They are never written to disk, logged or sent anywhere.
+- **Nothing is allowed for you.** A permission or a question is only answered when you click on the notch. Without a click, the tool asks in its own window as usual.
+- **Open terminal.** To bring a session's window forward, Glowtune looks at which program started that session and which window it owns, on your PC. Nothing is read from the window, and nothing is kept after you quit.
+- **Your own AI.** A program you write can show up too by running `glowtune.exe --agent <name> --event …`. It talks to Glowtune through the same private channel and nothing else.
+- **Ollama and LM Studio.** While the "Add your own AI" panel is open, Glowtune asks Ollama and LM Studio on your own PC (127.0.0.1, every 5 seconds) whether they're running and which models are loaded. Nothing goes beyond your PC, and it stops when you close the panel.
+- **A server you watch.** Only if you enter a server and press Watch, Glowtune runs your own `ssh` to that server with your own key and reads new lines of one file there (`~/.glowtune/events.jsonl`). It connects to that server only, sends nothing back, opens no port on your PC or the server, and never accepts a server it doesn't already know. Lines from the server are cut short and kept in memory only, and can never answer anything for you. Stop ends the connection, and so does quitting Glowtune.
+
+## Files dropped on Glow
+- **Only what you drop, only when you ask.** Glowtune reads a dropped file's name and size. Nothing inside it is opened until you pick a question.
+- **Who reads it is your choice, and the box says where it goes.** Claude Code, Codex or Antigravity read it with your own sign-in, so the file goes to that company, as it would if you asked in its own window. A model on this PC (Ollama, llama.cpp or LM Studio, at 127.0.0.1) reads up to 48 KB of a text or code file, and nothing leaves your PC.
+- **Read only.** The tool is asked not to change, move or create files; Codex runs in its read-only sandbox and Claude Code may only read.
+- **Continue in…** only when you press it: Glowtune hands your question and the answer to the tool you chose by a short-lived temporary file, which the terminal it opens reads and deletes at once. The chat then belongs to that tool, with your own sign-in, like any chat you start in it.
+- **Memory only.** Glowtune shows the question and the answer, then forgets them. It never writes them to disk, logs them or sends them anywhere else. (The AI tool may keep its own history, as it does for any chat in it; Codex is asked not to, and hands its answer over in a temporary file that Glowtune deletes at once.)
+
+## Glow on the desktop
+- **Off unless you turn it on.** It shows the same agent events as the notch, held in memory only.
+- **Typing pace counts key presses, never keys.** Only if you turn on Typing pace, Windows tells Glowtune each time a key goes down. Glowtune keeps the times of the last few seconds' presses in memory to work out words per minute, and saves only today's best number. Which key it was is never kept, saved or sent; it's looked at for a moment only to skip a key held down. No keyboard hook is installed, and turning it off stops it at once.
+
 ## Delete everything
 1. Uninstall Glowtune: Windows Settings → Apps → Installed apps → Glowtune.
 2. Delete the folders `%APPDATA%\dev.preet.glowtune` and `%LOCALAPPDATA%\dev.preet.glowtune`. This also signs you out of the services inside Glowtune.

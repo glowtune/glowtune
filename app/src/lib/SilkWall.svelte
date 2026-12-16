@@ -48,16 +48,28 @@ uniform vec4 uHole[${MAX_HOLES}];
 uniform int uHoles;
 varying vec2 vUv;
 
+// Corner values from exact whole-number math (a permutation polynomial
+// mod 289), so every GPU gets the very same value for the same corner. The
+// old fract(x * 456.21) hash came out a hair different on some GPUs (Intel,
+// virtual ones), the neighbouring cells stopped meeting, and the fold
+// lighting turned those seams into thin lines across the screen.
+float wrap289(float x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
+float perm(float x) { return wrap289((34.0 * x + 1.0) * x); }
 float hash(vec2 p) {
-  p = fract(p * vec2(123.34, 456.21));
-  p += dot(p, p + 45.32);
-  return fract(p.x * p.y);
+  return perm(wrap289(perm(wrap289(p.x)) + wrap289(p.y))) * (1.0 / 289.0);
 }
 float noise(vec2 p) {
   vec2 i = floor(p), f = fract(p);
   vec2 u = f * f * (3.0 - 2.0 * f);
-  return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), u.x),
-             mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), u.x), u.y);
+  // Each corner from floor() of its own point, not "i + 1": some GPU
+  // compilers fold the + 1 into the hash's multiply, so a corner came out
+  // different in the two cells sharing it and the silk showed hard creases
+  // along the noise grid (a Mac, some PCs). Same values where it was right.
+  float a = hash(i);
+  float b = hash(floor(p + vec2(1.0, 0.0)));
+  float c = hash(floor(p + vec2(0.0, 1.0)));
+  float d = hash(floor(p + vec2(1.0, 1.0)));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
 }
 float fbm(vec2 p) {
   float v = 0.0, a = 0.5;

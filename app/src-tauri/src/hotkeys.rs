@@ -9,6 +9,7 @@
 //!  Ctrl+Alt+C      lyric card of the line being sung (Pictures\Glowtune)
 //!  Ctrl+Alt+O      Settings ("options"; again closes it)
 //!  Ctrl+Alt+G      game mode on / off
+//!  Ctrl+Alt+I      the notch: on, then hide / show it
 //!  Ctrl+Alt+W      desktop scene: as your wallpaper ↔ behind your windows
 //!  Ctrl+Alt+E      move (edit) the wallpaper scene's lyrics and clock (again = done)
 //!  Ctrl+Alt+, / .  lyrics later / earlier (0.25 s; hold to repeat)
@@ -49,6 +50,7 @@ enum Action {
     Card,
     Settings,
     GameMode,
+    Notch,
     LyricsLater,
     LyricsEarlier,
     LyricsSync,
@@ -92,7 +94,7 @@ const fn key(
     }
 }
 
-const KEYS: [Key; 27] = [
+const KEYS: [Key; 28] = [
     key(
         "playPause",
         VK_SPACE,
@@ -172,6 +174,13 @@ const KEYS: [Key; 27] = [
         "G",
         Action::GameMode,
         "Game mode on / off",
+    ),
+    key(
+        "notch",
+        b'I' as u32,
+        "I",
+        Action::Notch,
+        "Notch on / hide / show",
     ),
     Key {
         repeat: true,
@@ -856,6 +865,7 @@ fn run_action(app: &AppHandle, action: Action) {
             }
             // The note comes from game mode itself, once it has switched.
             Action::GameMode => crate::game_mode::toggle(&app),
+            Action::Notch => crate::notch::toggle(&app),
             Action::LyricsLater | Action::LyricsEarlier => {
                 let delta = if action == Action::LyricsEarlier {
                     LYRICS_STEP_MS

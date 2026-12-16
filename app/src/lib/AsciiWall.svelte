@@ -40,8 +40,9 @@
 uniform sampler2D oldArt, newArt, glyphs;
 uniform vec2 res, cell, scaleOld, scaleNew, lvOld, lvNew; uniform float t, kick, swap, nGlyph, calm;
 float h(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+// (Corners from floor() of their own points, not i + 1: see SilkWall's noise.)
 float n(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
-  return mix(mix(h(i), h(i + vec2(1, 0)), f.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), f.x), f.y); }
+  return mix(mix(h(i), h(floor(p + vec2(1, 0))), f.x), mix(h(floor(p + vec2(0, 1))), h(floor(p + vec2(1, 1))), f.x), f.y); }
 // The cover as tall as the screen; its sides fade into a soft, dimmer copy
 // of itself filling the rest (like the other cover wallpapers).
 // (Each cover texture holds the cover on its left half, a blurred copy on its right.)
@@ -63,7 +64,10 @@ void main(){
   vec2 drift = vec2(n(uv * 3. + vec2(t * .07, 0.)) - .5, n(uv * 3. + vec2(5.2, t * .06)) - .5) * .012 * calm;
   // The kick's ring, running out from the middle.
   vec2 c = (uv - .5) * vec2(res.x / res.y, 1.);
-  float ring = exp(-pow((length(c) - (1. - kick) * .95) * 9., 2.)) * kick;
+  // (Squared by hand: pow() of a negative number is undefined, and on a
+  // Mac's GPU it gave NaN, which turned the whole screen black.)
+  float rd = (length(c) - (1. - kick) * .95) * 9.;
+  float ring = exp(-rd * rd) * kick;
   uv += drift + normalize(c + 1e-4) * ring * .006;
   // A new cover types itself in, top to bottom, each character scrambling first.
   float r = h(id);
@@ -203,7 +207,18 @@ void main(){
       const g = c.getContext("2d")!;
       g.drawImage(img, 0, 0, 512, 512);
       g.save(); g.beginPath(); g.rect(512, 0, 512, 512); g.clip();
-      g.filter = "blur(40px) saturate(1.2)"; g.drawImage(img, 512 - 80, -80, 672, 672); g.restore();
+      if (Reflect.has(g, "filter")) {
+        g.filter = "blur(40px) saturate(1.2)"; g.drawImage(img, 512 - 80, -80, 672, 672);
+      } else {
+        // Safari's engine (macOS) has no canvas filters: blur by shrinking the
+        // cover to a few pixels and stretching it back, smoothly.
+        const tiny = document.createElement("canvas"); tiny.width = tiny.height = 12;
+        const t = tiny.getContext("2d")!;
+        t.imageSmoothingQuality = "high"; t.drawImage(img, 0, 0, 12, 12);
+        g.imageSmoothingEnabled = true; g.imageSmoothingQuality = "high";
+        g.drawImage(tiny, 512 - 80, -80, 672, 672);
+      }
+      g.restore();
       return c;
     }
 

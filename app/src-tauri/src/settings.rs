@@ -52,6 +52,27 @@ pub struct Settings {
     pub player_on_top: bool,
     /// The taskbar player: "off", "left" or "right" end of the taskbar.
     pub taskbar_player: String,
+    /// The notch at the top of the main screen (see `notch`). On by default.
+    pub notch_enabled: bool,
+    /// "notch" (joined to the top edge) or "island" (floating just below it).
+    pub notch_shape: String,
+    /// Who sits in the notch: "glow" (the little character), "vinyl" (a
+    /// record with a face) or "none" (just the cover).
+    pub notch_buddy: String,
+    /// A ding when an AI agent (Claude Code) finishes its turn.
+    pub agent_ding: bool,
+    /// Glow floats on the desktop too (see `desk`). Off by default.
+    pub desk_glow: bool,
+    /// Desktop Glow shows your typing pace: counts key presses (never which
+    /// keys), only while on. Off by default.
+    pub typing_pace: bool,
+    /// After about 50 minutes of steady typing, Glow asks you to rest your eyes.
+    pub desk_breaks: bool,
+    /// A server whose AI agents the notch watches over SSH ("user@host",
+    /// "user@host:port" or an ssh config name). Empty = none.
+    pub agent_server: String,
+    /// Watch `agent_server` now.
+    pub agent_server_on: bool,
     /// Mini player size: s, m, l.
     pub player_size: String,
     /// Mini player look: glass, disc, card, pill, lyric.
@@ -215,6 +236,15 @@ impl Default for Settings {
             player_style: "glass".to_string(),
             player_size: "m".to_string(),
             taskbar_player: "off".to_string(),
+            notch_enabled: true,
+            notch_shape: "notch".to_string(),
+            notch_buddy: "glow".to_string(),
+            agent_ding: true,
+            desk_glow: false,
+            typing_pace: false,
+            desk_breaks: true,
+            agent_server: String::new(),
+            agent_server_on: false,
             intro_seen: Some(false),
             active_theme: DEFAULT_THEME.to_string(),
             use_theme: true,
@@ -431,6 +461,12 @@ impl Settings {
         }
         if !matches!(self.taskbar_player.as_str(), "off" | "left" | "right") {
             self.taskbar_player = "off".to_string();
+        }
+        if !matches!(self.notch_shape.as_str(), "notch" | "island") {
+            self.notch_shape = "notch".to_string();
+        }
+        if !matches!(self.notch_buddy.as_str(), "glow" | "vinyl" | "none") {
+            self.notch_buddy = "glow".to_string();
         }
         if !matches!(
             self.player_style.as_str(),
