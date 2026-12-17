@@ -116,7 +116,51 @@ Click a feature to open it.
 
 The edges of your screens light up in the album's colors and pulse with the beat. Eleven shapes, from a soft ambient light to an equalizer, with particles if you like. It turns itself off when a game or video goes full screen.
 
-<!-- <video> / user-attachments link for the glow demo goes here -->
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-ambient.webp" alt="Ambient" width="100%" /><br /><sub><b>Ambient</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-still.webp" alt="Still" width="100%" /><br /><sub><b>Still</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-corner-pulse.webp" alt="Corner pulse" width="100%" /><br /><sub><b>Corner pulse</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-travelling-swell.webp" alt="Travelling swell" width="100%" /><br /><sub><b>Travelling swell</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-distortion.webp" alt="Distortion" width="100%" /><br /><sub><b>Distortion</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-lava-lamp.webp" alt="Lava lamp" width="100%" /><br /><sub><b>Lava lamp</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-comets.webp" alt="Comets" width="100%" /><br /><sub><b>Comets</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-aurora.webp" alt="Aurora" width="100%" /><br /><sub><b>Aurora</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-equalizer.webp" alt="Equalizer" width="100%" /><br /><sub><b>Equalizer</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-neon.webp" alt="Neon" width="100%" /><br /><sub><b>Neon</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/glow-tide.webp" alt="Tide" width="100%" /><br /><sub><b>Tide</b></sub></td>
+    <td width="33%"></td>
+  </tr>
+</table>
+
+<details>
+<summary><sub>✨ Plus seven particle styles</sub></summary>
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-dots.webp" alt="Dots" width="100%" /><br /><sub><b>Dots</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-stars.webp" alt="Stars" width="100%" /><br /><sub><b>Stars</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-dust.webp" alt="Dust" width="100%" /><br /><sub><b>Dust</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-embers.webp" alt="Embers" width="100%" /><br /><sub><b>Embers</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-snow.webp" alt="Snow" width="100%" /><br /><sub><b>Snow</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-fireflies.webp" alt="Fireflies" width="100%" /><br /><sub><b>Fireflies</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/particles-bubbles.webp" alt="Bubbles" width="100%" /><br /><sub><b>Bubbles</b></sub></td>
+    <td width="33%"></td>
+    <td width="33%"></td>
+  </tr>
+</table>
+
+</details>
 
 </details>
 
@@ -127,7 +171,83 @@ The edges of your screens light up in the album's colors and pulse with the beat
 
 Word by word, in 20 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press **Sync** near its start to line the lyrics up with the singer, or nudge them with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>.</kbd> from any app.
 
-<!-- <video> / user-attachments link for the lyrics demo goes here -->
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-flow.webp" alt="Flow" width="100%" /><br /><sub><b>Flow</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-bold.webp" alt="Bold" width="100%" /><br /><sub><b>Bold</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-karaoke.webp" alt="Karaoke" width="100%" /><br /><sub><b>Karaoke</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-outline.webp" alt="Outline" width="100%" /><br /><sub><b>Outline</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-sticker.webp" alt="Sticker" width="100%" /><br /><sub><b>Sticker</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-stars.webp" alt="Stars" width="100%" /><br /><sub><b>Stars</b></sub></td>
+  </tr>
+</table>
+
+<details>
+<summary><sub>🎤 See the other 14 styles</sub></summary>
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-depth.webp" alt="Depth" width="100%" /><br /><sub><b>Depth</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-rain.webp" alt="Rain" width="100%" /><br /><sub><b>Rain</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-orbit.webp" alt="Orbit" width="100%" /><br /><sub><b>Orbit</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-shards.webp" alt="Shards" width="100%" /><br /><sub><b>Shards</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-code.webp" alt="Code" width="100%" /><br /><sub><b>Code</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-melt.webp" alt="Melt" width="100%" /><br /><sub><b>Melt</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-tags.webp" alt="Tags" width="100%" /><br /><sub><b>Tags</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-garden.webp" alt="Garden" width="100%" /><br /><sub><b>Garden</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-stack.webp" alt="Stack" width="100%" /><br /><sub><b>Stack</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-lens.webp" alt="Lens" width="100%" /><br /><sub><b>Lens</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-focus.webp" alt="Focus" width="100%" /><br /><sub><b>Focus</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-poster.webp" alt="Poster" width="100%" /><br /><sub><b>Poster</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-messages.webp" alt="Messages" width="100%" /><br /><sub><b>Messages</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/lyrics-spark.webp" alt="Spark" width="100%" /><br /><sub><b>Spark</b></sub></td>
+    <td width="33%"></td>
+  </tr>
+</table>
+
+</details>
+
+</details>
+
+<details>
+<summary><b>🎨 Wallpapers that move</b> &nbsp;<sub>11 looks, all on the beat</sub></summary>
+
+<br />
+
+A moving wallpaper for whatever's playing, in eleven looks. They all move with the beat.
+
+<table>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-album-art.webp" alt="Album art" width="100%" /><br /><sub><b>Album art</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-cover.webp" alt="Cover" width="100%" /><br /><sub><b>Cover</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-water.webp" alt="Water" width="100%" /><br /><sub><b>Water</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-frost.webp" alt="Frost" width="100%" /><br /><sub><b>Frost</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-halftone.webp" alt="Halftone" width="100%" /><br /><sub><b>Halftone</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-mosaic.webp" alt="Mosaic" width="100%" /><br /><sub><b>Mosaic</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-silk.webp" alt="Silk" width="100%" /><br /><sub><b>Silk</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-dots.webp" alt="Dots" width="100%" /><br /><sub><b>Dots</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-living-cover.webp" alt="Living cover" width="100%" /><br /><sub><b>Living cover</b></sub></td>
+  </tr>
+  <tr>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-aurora.webp" alt="Aurora" width="100%" /><br /><sub><b>Aurora</b></sub></td>
+    <td width="33%" align="center"><img src="docs/media/clips/wall-ascii-cover.webp" alt="ASCII cover" width="100%" /><br /><sub><b>ASCII cover</b></sub></td>
+    <td width="33%"></td>
+  </tr>
+</table>
 
 </details>
 
