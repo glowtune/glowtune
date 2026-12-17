@@ -116,7 +116,7 @@ Click a feature to open it.
 
 The edges of your screens light up in the album's colors and pulse with the beat. Eleven shapes, from a soft ambient light to an equalizer, with particles if you like. It turns itself off when a game or video goes full screen.
 
-<!-- <video> / user-attachments link for the glow demo goes here -->
+<p align="center"><img src="docs/media/glow-shapes.webp" alt="Five edge-light shapes and four kinds of particles, cycling with the beat" width="720" /></p>
 
 </details>
 
@@ -127,7 +127,7 @@ The edges of your screens light up in the album's colors and pulse with the beat
 
 Word by word, in 20 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press **Sync** near its start to line the lyrics up with the singer, or nudge them with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>.</kbd> from any app.
 
-<!-- <video> / user-attachments link for the lyrics demo goes here -->
+<p align="center"><img src="docs/media/stars-lyrics.webp" alt="Stars lyrics: every word becomes a star in a constellation" width="720" /></p>
 
 </details>
 
