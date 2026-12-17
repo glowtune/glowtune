@@ -82,14 +82,12 @@ Album-colored glow around your screen edges · lyrics in time with the song · a
 <table>
   <tr>
     <td width="42%" align="center" valign="top">
-      <!--
-        VIDEO: edit this file on github.com, drag Glowtune-Notch-50s (the small 6 MB version) into the editor,
-        and paste the user-attachments link ALONE on its own line in place of the image below.
-        Until then this poster links to the release.
-      -->
-      <a href="../../releases/latest"><img src="docs/media/notch-poster.jpg" alt="Glowtune notch demo" width="300" /></a>
-      <br /><sub>▶ 50-second tour</sub>
-    </td>
+
+https://github.com/user-attachments/assets/bbf7b696-b509-463b-b482-4fcc90815510
+
+<sub>▶ 50-second tour</sub>
+
+</td>
     <td width="58%" valign="top">
 
 A small black notch at the top of your screen, and the home of everything below.
