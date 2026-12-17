@@ -1,14 +1,32 @@
 <div align="center">
 
-<img src="docs/media/logo.png" width="72" height="72" alt="" />
+<img src="docs/media/logo.png" width="84" height="84" alt="" />
 
-<h1>Glowtune</h1>
+# Glowtune
 
 ### Your music, all over your screen
 
-Glowtune follows whatever you play and puts it on your desktop: the album's colors around the edges of your screen, lyrics in time with the song, and a live wallpaper for the song that's on.
+Album-colored glow around your screen edges · lyrics in time with the song · a live wallpaper for whatever's playing.
 
-[Download for Windows](../../releases/latest) · [Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW) · [What's new](#new-in-07) · [Privacy](PRIVACY.md) · [Report a bug](#report-a-problem)
+<br />
+
+<!--
+  HERO VIDEO: the best thing you can do for this page.
+  1. Edit this file on github.com, drag your launch .mp4 into the editor.
+  2. GitHub uploads it and pastes a link like
+     https://github.com/user-attachments/assets/xxxxxxxx
+  3. Put that link ALONE on its own line right here. GitHub turns it into a player.
+  Then delete the clickable image below.
+-->
+<a href="../../releases/tag/v0.2.0">
+  <img src="docs/media/wallpaper.webp" alt="Glowtune as the wallpaper: the clock and synced lyrics over a music video, under the desktop icons" width="860" />
+</a>
+<br />
+<sub>▶ Click for the 75-second launch film</sub>
+
+<br /><br />
+
+**[⬇️ Download for Windows](../../releases/latest)** &nbsp;·&nbsp; **[🛍️ Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)** &nbsp;·&nbsp; [🆕 What's new](#new-in-081) &nbsp;·&nbsp; [🔒 Privacy](PRIVACY.md) &nbsp;·&nbsp; [🐞 Report a bug](#report-a-problem)
 
 [![Latest release](https://img.shields.io/github/v/release/glowtune/glowtune?style=flat-square&label=release)](../../releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/glowtune/glowtune/total?style=flat-square)](../../releases)
@@ -17,73 +35,164 @@ Glowtune follows whatever you play and puts it on your desktop: the album's colo
 
 </div>
 
-<table>
-  <tr>
-    <td colspan="2"><a href="#new-in-07"><img src="docs/media/wallpaper.webp" alt="Glowtune as the wallpaper: the clock and synced lyrics over a music video, under the desktop icons" /></a></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/glow.webp" alt="Screen edges glowing in the album's colors" /></td>
-    <td width="50%"><img src="docs/media/lyrics.webp" alt="Synced lyrics filling the screen in the Lyrics view" /></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/media/scene.webp" alt="The desktop scene with the clock, the cover, recently played and up next" /></td>
-    <td width="50%"><img src="docs/media/beat-walls.webp" alt="Water, Frost and Halftone wallpapers moving with the beat" /></td>
-  </tr>
-</table>
-
-<sub>▶ The 75-second launch film is on the <a href="../../releases/tag/v0.2.0">0.2 release</a>.</sub>
-
 > [!NOTE]
 > Glowtune is an early build. Things will break now and then; when they do, please [tell us](#report-a-problem).
 
-## What it does
+<p align="center">
+  <b>Jump to:</b>
+  <a href="#-see-it">See it</a> ·
+  <a href="#-new-the-notch">The notch</a> ·
+  <a href="#-what-it-does">Features</a> ·
+  <a href="#-install">Install</a> ·
+  <a href="#-hotkeys">Hotkeys</a> ·
+  <a href="#new-in-081">What's new</a> ·
+  <a href="#-faq">FAQ</a> ·
+  <a href="#-build-from-source">Build</a>
+</p>
 
-**Edge glow.** The edges of your screens light up in the album's colors and pulse with the beat. Eleven shapes, from a soft ambient light to an equalizer, with particles if you like. It turns itself off when a game or video goes full screen.
+---
 
-**Lyrics in time.** Word by word, in 20 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press Sync near its start to line the lyrics up with the singer, or nudge them with Ctrl+Alt+, and . from any app.
+## 👀 See it
 
-**A desktop for the song.** A big clock, the cover, the lyrics, recently played and up next, over the album's colors, a moving wallpaper or the song's music video. Drag and resize anything, give every monitor its own look, and save the looks you like as presets.
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/glow.webp" alt="Screen edges glowing in the album's colors" /><br />
+      <b>Edge glow</b><br /><sub>The album's colors, pulsing with the beat</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/lyrics.webp" alt="Synced lyrics filling the screen in the Lyrics view" /><br />
+      <b>Lyrics</b><br /><sub>Word by word, in 20 styles</sub>
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/scene.webp" alt="The desktop scene with the clock, the cover, recently played and up next" /><br />
+      <b>Desktop scene</b><br /><sub>Clock, cover, lyrics, up next</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/beat-walls.webp" alt="Water, Frost and Halftone wallpapers moving with the beat" /><br />
+      <b>Beat wallpapers</b><br /><sub>Water, Frost, Halftone and more</sub>
+    </td>
+  </tr>
+</table>
 
-**As your wallpaper.** Or put the scene under your desktop icons, like a real wallpaper: just the background, the clock and the lyrics, with their own layout and styles. Your own wallpaper is untouched and comes back when you turn it off.
+## 🔔 New: the notch
 
-**Your services in one place.** Spotify, Apple Music, YouTube Music and SoundCloud open in their own Glowtune windows. Sign in once and stay signed in, without the ads. Music playing anywhere else on your PC works too: the Spotify app, a browser tab, any player.
+<table>
+  <tr>
+    <td width="42%" align="center" valign="top">
+      <!--
+        VIDEO: edit this file on github.com, drag Glowtune-Notch-50s (the small 6 MB version) into the editor,
+        and paste the user-attachments link ALONE on its own line in place of the image below.
+        Until then this poster links to the release.
+      -->
+      <a href="../../releases/latest"><img src="docs/media/notch-poster.jpg" alt="Glowtune notch demo" width="300" /></a>
+      <br /><sub>▶ 50-second tour</sub>
+    </td>
+    <td width="58%" valign="top">
 
-**Stays out of the way.** Start a full-screen game and Glowtune goes light by itself. Cover the scene with a window and it sleeps. Pause the music and it does nothing at all.
+A small black notch at the top of your screen, and the home of everything below.
 
-## New in 0.8.1
+- 🎵 **Just hover.** Cover and beat, a peek with the song's name, and a little player when you rest the cursor on it.
+- 🤖 **Your AI coding tools, live.** Claude Code, Codex and Antigravity (plus Gemini CLI, Copilot CLI and Cursor) show what they're doing, and **Allow / Deny** cards appear right on the notch.
+- 🖥️ **Models on your PC too.** Ollama and llama.cpp show up while they write a reply, with nothing to set up.
+- 🌐 **Servers over SSH.** Allow or deny Claude Code and Antigravity running on a server you watch.
+- 📎 **Drop a file on Glow** and ask a quick question.
+- ✅ **To-do, Reminders and Focus**, with Windows Do not disturb while you focus.
 
-- **Your own model shows on the notch.** While a model on your PC writes a reply (the Ollama app, `ollama run`, llama.cpp), the notch shows it, with nothing to set up. Glowtune only watches how busy the model's process is; it never sees your chat.
-- **Allow / Deny on a server too.** Claude Code and Antigravity on a server you watch over your own SSH can now ask on the notch, after a one-time setup command you paste on that server.
-- **Antigravity** questions are answered on the card, and its permission cards can be turned on in Settings.
-- **The closed notch lets clicks through** to the page behind it, and opens after a short pause (or on a click, if you prefer).
+<sub><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> hides it. <a href="#new-in-081">What's new in 0.8.1 →</a></sub>
 
-## New in 0.8
+</td>
+  </tr>
+</table>
 
-- **The notch.** A small black notch at the top of your screen: the cover and beat, a peek with the song's name, and a little player when you rest the cursor on it (drag to seek, volume, the line being sung). On by default; Ctrl+Alt+I hides it.
-- **Your AI coding tools on the notch.** Claude Code, Codex and Antigravity (and Gemini CLI, Copilot CLI and Cursor) show what they're doing as moons around Glow, and Allow / Deny cards appear right on the notch. Open terminal brings a session's window forward. Your own AI, and one on a server over your own SSH, can show up too.
-- **Drop a file on Glow** and ask a quick question: Claude Code, Codex, Antigravity or a model on your PC answers. Continue in… carries on in a terminal chat.
-- **To-do, Reminders and Focus** in the notch, with Windows Do not disturb while you focus.
-- **Glow on the desktop (off by default):** drag it, throw it, pet it, and send it back into the notch.
+## ✨ What it does
 
-## New in 0.7
+Click a feature to open it.
 
-- **Each screen its own look.** With more than one monitor, every screen can have its own background, lyric style, clock, album card, dock, colours and glow. Settings › Desktop scene › Your screens.
-- **Seven new lyric styles:** Garden, Stack, Lens, Focus, Poster, Messages and Spark.
-- **Three new backgrounds:** Living cover, Aurora and ASCII cover.
-- **The wallpaper's own switches** for the lyrics, emoji, clock, moving background and beat.
-- **Layered Automix (beta):** when the next song fits, both play together for a few bars, like a DJ set.
-- **A second key of your own** for any hotkey, and every mini player look can now seek and resume.
-- **Show on Discord is now on**, with the cover and a Get Glowtune button. Turn it off in Settings › Services.
-- **0.7.2:** resize anything from any edge or corner, the lyrics view keeps its own layout on every screen, and Reset layout is in the scene menu.
-- **0.7.3:** the music video background finds the real video more often and skips videos that can't play outside YouTube.
+<details open>
+<summary><b>🌈 Edge glow</b> &nbsp;<sub>the edges of your screens light up</sub></summary>
 
-Older versions are on the [releases page](../../releases).
+<br />
 
-## Install
+The edges of your screens light up in the album's colors and pulse with the beat. Eleven shapes, from a soft ambient light to an equalizer, with particles if you like. It turns itself off when a game or video goes full screen.
 
-**From GitHub:** download `Glowtune_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it. It installs for your user only, no admin rights needed, and updates itself: a small card tells you when there's a new version.
+<!-- <video> / user-attachments link for the glow demo goes here -->
 
-**From the Microsoft Store:** [get it here](https://apps.microsoft.com/detail/9NGDWTHP2QGW). The Store keeps it updated, though new versions reach it a little after GitHub. If your PC has Smart App Control on, use the Store version: it blocks the GitHub installer.
+</details>
+
+<details>
+<summary><b>🎤 Lyrics in time</b> &nbsp;<sub>word by word, 20 styles</sub></summary>
+
+<br />
+
+Word by word, in 20 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press **Sync** near its start to line the lyrics up with the singer, or nudge them with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>.</kbd> from any app.
+
+<!-- <video> / user-attachments link for the lyrics demo goes here -->
+
+</details>
+
+<details>
+<summary><b>🖥️ A desktop for the song</b> &nbsp;<sub>drag, resize, save as presets</sub></summary>
+
+<br />
+
+A big clock, the cover, the lyrics, recently played and up next, over the album's colors, a moving wallpaper or the song's music video. Drag and resize anything, give every monitor its own look, and save the looks you like as presets.
+
+</details>
+
+<details>
+<summary><b>🪟 As your wallpaper</b> &nbsp;<sub>under your desktop icons</sub></summary>
+
+<br />
+
+Put the scene under your desktop icons, like a real wallpaper: just the background, the clock and the lyrics, with their own layout and styles. Your own wallpaper is untouched and comes back when you turn it off.
+
+</details>
+
+<details>
+<summary><b>🎧 Your services in one place</b> &nbsp;<sub>Spotify · Apple Music · YouTube Music · SoundCloud</sub></summary>
+
+<br />
+
+Spotify, Apple Music, YouTube Music and SoundCloud open in their own Glowtune windows. Sign in once and stay signed in, without the ads. Music playing anywhere else on your PC works too: the Spotify app, a browser tab, any player.
+
+</details>
+
+<details>
+<summary><b>😴 Stays out of the way</b> &nbsp;<sub>games, windows, paused music</sub></summary>
+
+<br />
+
+Start a full-screen game and Glowtune goes light by itself. Cover the scene with a window and it sleeps. Pause the music and it does nothing at all.
+
+</details>
+
+## 📥 Install
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+
+### From GitHub
+
+Download `Glowtune_x.y.z_x64-setup.exe` from the [latest release](../../releases/latest) and run it. It installs for your user only, no admin rights needed, and updates itself: a small card tells you when there's a new version.
+
+**[⬇️ Latest release](../../releases/latest)**
+
+</td>
+    <td width="50%" valign="top">
+
+### From the Microsoft Store
+
+The Store keeps it updated, though new versions reach it a little after GitHub. If your PC has Smart App Control on, use the Store version: it blocks the GitHub installer.
+
+**[🛍️ Get it on the Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)**
+
+</td>
+  </tr>
+</table>
 
 Needs Windows 10 or 11 (64-bit). The installer fetches Microsoft's WebView2 runtime if your PC doesn't have it.
 
@@ -102,9 +211,14 @@ If they match, choose **More info**, then **Run anyway**. Never turn off Microso
 
 </details>
 
-## Hotkeys
+## ⌨️ Hotkeys
 
 They work from any app. Settings › Hotkeys has the full list.
+
+<details>
+<summary><b>Show all hotkeys</b> &nbsp;<sub>everything starts with Ctrl+Alt</sub></summary>
+
+<br />
 
 | Ctrl+Alt + | Does | Ctrl+Alt + | Does |
 |---|---|---|---|
@@ -117,12 +231,98 @@ They work from any app. Settings › Hotkeys has the full list.
 | P | Mini player | O | Settings |
 | 1–9 | Your saved presets | N | Next preset |
 
-## Good to know
+</details>
 
-- **Volume:** with Automix, Crossfade or the Equalizer on, keep the music service at full volume and use Glowtune's volume (the dock, the mini player or Ctrl+Alt+↑/↓). The two sliders aren't linked while those are on.
-- **Apple Music and SoundCloud** are less tested than Spotify and YouTube Music. Reports with a screenshot help a lot.
-- **Google sign-in** is sometimes refused inside apps. Sign in with your email instead.
-- **Music videos with a long intro** run the lyrics early, because lyrics are timed to the album version.
+## 🆕 New in 0.8.1
+
+- **Your own model shows on the notch.** While a model on your PC writes a reply (the Ollama app, `ollama run`, llama.cpp), the notch shows it, with nothing to set up. Glowtune only watches how busy the model's process is; it never sees your chat.
+- **Allow / Deny on a server too.** Claude Code and Antigravity on a server you watch over your own SSH can now ask on the notch, after a one-time setup command you paste on that server.
+- **Antigravity** questions are answered on the card, and its permission cards can be turned on in Settings.
+- **The closed notch lets clicks through** to the page behind it, and opens after a short pause (or on a click, if you prefer).
+
+<details>
+<summary><b>0.8.1 setup tips and known issues</b></summary>
+
+<br />
+
+- **Local models:** turn it off in Settings › Notch (*Local models on the notch*). LM Studio shows whether it's running, but its work isn't shown yet.
+- **AI on a server:** Agents › Add your own AI › On a server. You need an SSH key that works without a password, and `python3` on the server (Linux and macOS servers).
+- **Antigravity** permission cards are off by default: Settings › Notch › *Antigravity: ask on the notch*.
+- **Codex needs one more step.** After you press Connect, trust the new hooks in the Codex app (Settings › Hooks), then start a new chat. AI sessions that were already open when you pressed Connect don't show up.
+- **Gemini CLI, Copilot CLI and Cursor** are less tested than Claude Code, Codex and Antigravity.
+- The installer isn't code-signed yet, so SmartScreen shows a warning. Choose *More info › Run anyway*, or use the Microsoft Store.
+
+</details>
+
+<details>
+<summary><b>New in 0.8</b> &nbsp;<sub>the notch, AI coding tools, Glow</sub></summary>
+
+<br />
+
+- **The notch.** A small black notch at the top of your screen: the cover and beat, a peek with the song's name, and a little player when you rest the cursor on it (drag to seek, volume, the line being sung). On by default; <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> hides it.
+- **Your AI coding tools on the notch.** Claude Code, Codex and Antigravity (and Gemini CLI, Copilot CLI and Cursor) show what they're doing as moons around Glow, and Allow / Deny cards appear right on the notch. Open terminal brings a session's window forward. Your own AI, and one on a server over your own SSH, can show up too.
+- **Drop a file on Glow** and ask a quick question: Claude Code, Codex, Antigravity or a model on your PC answers. Continue in… carries on in a terminal chat.
+- **To-do, Reminders and Focus** in the notch, with Windows Do not disturb while you focus.
+- **Glow on the desktop (off by default):** drag it, throw it, pet it, and send it back into the notch.
+
+</details>
+
+<details>
+<summary><b>New in 0.7</b> &nbsp;<sub>per-screen looks, new lyric styles, Automix</sub></summary>
+
+<br />
+
+- **Each screen its own look.** With more than one monitor, every screen can have its own background, lyric style, clock, album card, dock, colours and glow. Settings › Desktop scene › Your screens.
+- **Seven new lyric styles:** Garden, Stack, Lens, Focus, Poster, Messages and Spark.
+- **Three new backgrounds:** Living cover, Aurora and ASCII cover.
+- **The wallpaper's own switches** for the lyrics, emoji, clock, moving background and beat.
+- **Layered Automix (beta):** when the next song fits, both play together for a few bars, like a DJ set.
+- **A second key of your own** for any hotkey, and every mini player look can now seek and resume.
+- **Show on Discord is now on**, with the cover and a Get Glowtune button. Turn it off in Settings › Services.
+- **0.7.2:** resize anything from any edge or corner, the lyrics view keeps its own layout on every screen, and Reset layout is in the scene menu.
+- **0.7.3:** the music video background finds the real video more often and skips videos that can't play outside YouTube.
+
+</details>
+
+Older versions are on the [releases page](../../releases).
+
+## ❓ FAQ
+
+<details>
+<summary><b>The volume sliders don't match</b></summary>
+
+<br />
+
+With Automix, Crossfade or the Equalizer on, keep the music service at full volume and use Glowtune's volume (the dock, the mini player or <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>↑</kbd>/<kbd>↓</kbd>). The two sliders aren't linked while those are on.
+
+</details>
+
+<details>
+<summary><b>Which services are best tested?</b></summary>
+
+<br />
+
+Spotify and YouTube Music. Apple Music and SoundCloud are less tested, so reports with a screenshot help a lot.
+
+</details>
+
+<details>
+<summary><b>Google sign-in is refused</b></summary>
+
+<br />
+
+Google sometimes refuses sign-in inside apps. Sign in with your email instead.
+
+</details>
+
+<details>
+<summary><b>Lyrics run early on a music video</b></summary>
+
+<br />
+
+Music videos with a long intro run the lyrics early, because lyrics are timed to the album version.
+
+</details>
 
 <details>
 <summary><b>How much does it use?</b></summary>
@@ -137,15 +337,20 @@ If you know how to make a WebView2 app lighter, an issue or pull request is very
 
 </details>
 
-## Privacy
+## 🔒 Privacy
 
 No account, no analytics, no Glowtune server. Your settings, listening stats and lyric cards stay on your PC. What does go online (the services you open, lyrics lookups, cover art, and Discord unless you turn it off) is listed in [PRIVACY.md](PRIVACY.md).
 
-## Report a problem
+## 🐞 Report a problem
 
-[Open an issue](../../issues/new/choose), send it from the app (Settings › Feedback), or email [Preet.saini.0@outlook.com](mailto:Preet.saini.0@outlook.com). Say what you did, what happened and what was playing; a screenshot helps. Security problems: [SECURITY.md](SECURITY.md).
+[Open an issue](../../issues/new/choose), send it from the app (Settings › Feedback), ask on [our Discord](https://discord.gg/j6sxamF2ds), or email [Preet.saini.0@outlook.com](mailto:Preet.saini.0@outlook.com). Say what you did, what happened and what was playing; a screenshot helps. Security problems: [SECURITY.md](SECURITY.md).
 
-## Build from source
+## 🛠️ Build from source
+
+<details>
+<summary><b>Show build steps</b></summary>
+
+<br />
 
 You need [Rust](https://rustup.rs) (stable), [Node.js](https://nodejs.org) 20+, [pnpm](https://pnpm.io), and the Visual Studio C++ build tools.
 
@@ -158,7 +363,14 @@ pnpm tauri build    # build the installer
 
 Run `./scripts/check.sh` (format, lint, tests and the front-end build) before sending changes. How the code is laid out: [docs/architecture.md](docs/architecture.md). How to help: [CONTRIBUTING.md](CONTRIBUTING.md).
 
-## Thanks
+</details>
+
+## 💛 Thanks
+
+<details>
+<summary><b>Inspiration, credits and demo footage</b></summary>
+
+<br />
 
 These projects showed what music on a screen can feel like. Glowtune's code, designs and artwork are its own, but the sparks came from here:
 
@@ -178,6 +390,10 @@ Built with [Tauri](https://tauri.app), [Svelte](https://svelte.dev) and [wgpu](h
 
 Demo footage: "Green" written and performed by Robin Skinner (Cavetown), piano by Rachel Lyon; official music video by Guy Larsen and Taha Khan, a Penny4 production. Excerpts were trimmed, reframed and edited. [Source](https://commons.wikimedia.org/wiki/File:Cavetown_-_Green.webm), [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The videos were made with [Remotion](https://www.remotion.dev); their source is in [`video/`](video/).
 
-## License
+</details>
+
+## 📄 License
 
 [GPL-3.0](LICENSE): you can use, change and share Glowtune, but anything you build from its code and share must also be open source under GPL-3.0. Glowtune is an independent project, not affiliated with or endorsed by Spotify, Apple, Google / YouTube, SoundCloud, or the makers of the AI tools the notch works with (Anthropic, OpenAI, Google, GitHub, Cursor and others). Their names and logos belong to them and are used only to show which tool is which. You need your own account for each service and must follow its terms.
+
+<p align="right"><a href="#glowtune">↑ Back to top</a></p>
