@@ -7,7 +7,7 @@
   let { agent, color, state = "" }: { agent: string; color: string; state?: string } = $props();
 
   // Tools without a logo we can use yet, and your own AI.
-  const LETTERS: Record<string, string> = { codex: "Cx", antigravity: "A" };
+  const LETTERS: Record<string, string> = { codex: "Cx", antigravity: "A", ollama: "Ol", llamacpp: "Ll" };
   const logo = $derived(LOGOS[agent]);
   const letters = $derived(LETTERS[agent] ?? (agent in LOGOS ? "" : "◎"));
 </script>

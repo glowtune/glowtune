@@ -275,9 +275,27 @@ pub fn neutral(agent: &str, event: &str) -> Option<String> {
     }
 }
 
+/// Antigravity's tools that change things (run a command, write or edit a
+/// file): the ones a card can ask about. Names from its hooks documentation.
+pub fn agy_asks(tool: &str) -> bool {
+    matches!(tool, "run_command" | "write_file" | "edit_file")
+}
+
 /// A clicked decision for Codex's PermissionRequest (Claude Code's own shape;
 /// Codex takes no updatedPermissions, so "Always" is a plain allow).
 pub fn decided(agent: &str, event: &str, decision: &str) -> Option<String> {
+    // Antigravity's PreToolUse: "auto_approve" skips its own prompt only
+    // (its own rules still win); "deny" stops the call.
+    if agent == "antigravity" && event == "PreToolUse" {
+        return match decision.trim() {
+            "allow" | "always" => Some(r#"{"decision":"auto_approve"}"#.into()),
+            "deny" => Some(
+                json!({ "decision": "deny", "reason": "Denied from the Glowtune notch" })
+                    .to_string(),
+            ),
+            _ => None,
+        };
+    }
     if agent != "codex" || event != "PermissionRequest" {
         return None;
     }
@@ -498,13 +516,14 @@ fn changed(tool: Tool, root: &Value, exe: &str, on: bool) -> Result<Option<Value
             {
                 return Err(unexpected(tool, "hook group named \"glowtune\""));
             }
-            let h = |ev: &str| json!({ "type": "command", "command": command(exe, Shell::Cmd, &format!("{MARKER} {ev} --agent {id}")), "timeout": 10 });
+            // Seconds. Only ask_question waits (for the card), the rest return at once.
+            let h = |ev: &str, t: u64| json!({ "type": "command", "command": command(exe, Shell::Cmd, &format!("{MARKER} {ev} --agent {id}")), "timeout": t });
             root.insert(
                 ANTIGRAVITY_GROUP.into(),
                 json!({
-                    "PreToolUse": [{ "matcher": "*", "hooks": [h("PreToolUse")] }],
-                    "PreInvocation": [h("PreInvocation")],
-                    "Stop": [h("Stop")],
+                    "PreToolUse": [{ "matcher": "*", "hooks": [h("PreToolUse", 120)] }],
+                    "PreInvocation": [h("PreInvocation", 10)],
+                    "Stop": [h("Stop", 10)],
                 }),
             );
             Ok(Some(Value::Object(root)))
@@ -716,6 +735,9 @@ pub fn agent_own_command(name: String) -> String {
     format!("{exe} --agent {name} --event working --what \"Reading data.csv\"")
 }
 
+/// The most one copy can hold (the server setup commands are about 6,000).
+const MAX_COPY: usize = 64 * 1024;
+
 /// Puts text on the clipboard. The notch never takes focus, so the page's own
 /// clipboard can't be used from a click there.
 #[tauri::command]
@@ -732,7 +754,7 @@ pub fn copy_text(text: String) -> Result<(), String> {
         use windows::Win32::System::Ole::CF_UNICODETEXT;
         let wide: Vec<u16> = text
             .chars()
-            .take(4000)
+            .take(MAX_COPY)
             .collect::<String>()
             .encode_utf16()
             .chain(Some(0))
@@ -978,6 +1000,35 @@ mod tests {
                 .flatten()
                 .any(|e| e.file_name().to_string_lossy().contains("glowtune-backup-"))
         );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn antigravity_clicks_become_its_own_decisions() {
+        assert_eq!(
+            decided("antigravity", "PreToolUse", "allow").as_deref(),
+            Some(r#"{"decision":"auto_approve"}"#)
+        );
+        let deny: Value =
+            serde_json::from_str(&decided("antigravity", "PreToolUse", "deny").unwrap()).unwrap();
+        assert_eq!(deny["decision"], "deny");
+        // No click, or anything else: nothing is decided here.
+        assert_eq!(decided("antigravity", "PreToolUse", ""), None);
+        assert_eq!(decided("antigravity", "PreToolUse", "terminal"), None);
+        assert!(agy_asks("run_command") && agy_asks("write_file") && agy_asks("edit_file"));
+        assert!(!agy_asks("read_file") && !agy_asks("ask_question"));
+    }
+
+    #[test]
+    fn antigravity_waits_only_where_a_question_can_be() {
+        let home = scratch("agy-timeout");
+        install_in(Tool::Antigravity, &home, EXE, true, "s").unwrap();
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(Tool::Antigravity.file(&home)).unwrap()).unwrap();
+        let g = &v[ANTIGRAVITY_GROUP];
+        assert_eq!(g["PreToolUse"][0]["hooks"][0]["timeout"], 120);
+        assert_eq!(g["PreInvocation"][0]["timeout"], 10);
+        assert_eq!(g["Stop"][0]["timeout"], 10);
         let _ = std::fs::remove_dir_all(&home);
     }
 

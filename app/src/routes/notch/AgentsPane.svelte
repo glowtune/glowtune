@@ -36,7 +36,7 @@
   });
 
   function openSettings() {
-    invoke("open_settings_tab", { tab: "player" }).catch(() => {});
+    invoke("open_settings_tab", { tab: "notch-agents" }).catch(() => {});
   }
 </script>
 

@@ -34,6 +34,11 @@ use tauri::{AppHandle, Emitter, Manager};
 const DECISION_TIMEOUT: Duration = Duration::from_secs(108);
 /// How long the notch gets to say "the card is on screen".
 const ACK_TIMEOUT: Duration = Duration::from_millis(800);
+/// How long a card for a server's agent waits for a click (its hook gives up
+/// a little later).
+const REMOTE_BUDGET: Duration = Duration::from_secs(95);
+/// Cards waiting on servers at once; more are left to the terminal.
+const MAX_REMOTE_ASKS: usize = 4;
 /// A finished session stays this long, then goes.
 const DONE_KEEP_MS: u64 = 10 * 60 * 1000;
 /// A session we haven't heard from in this long is dropped.
@@ -164,6 +169,8 @@ enum Reply {
 pub struct Agents {
     sessions: Mutex<Vec<Session>>,
     pending: Mutex<HashMap<u64, mpsc::Sender<Reply>>>,
+    /// A server's request id -> the ask it made (cards waiting on a server).
+    remote: Mutex<HashMap<String, u64>>,
 }
 
 static NEXT_ASK: AtomicU64 = AtomicU64::new(1);
@@ -525,6 +532,16 @@ pub fn start(app: &AppHandle) {
     }
 }
 
+/// A model server on this PC at work (local_models.rs): a row on the notch,
+/// no ding (every reply of a chat would ring).
+pub(crate) fn take_local(app: &AppHandle, payload: &Value) {
+    let Some(agents) = app.try_state::<Agents>() else {
+        return;
+    };
+    agents.apply_event(payload, now_ms());
+    publish(app);
+}
+
 /// An event from a server you watch (agent_remote.rs): shown, never answered
 /// here (it was cleaned to make no card).
 pub(crate) fn take_remote(app: &AppHandle, payload: &Value) {
@@ -538,12 +555,135 @@ pub(crate) fn take_remote(app: &AppHandle, payload: &Value) {
     publish(app);
 }
 
+/// An event from a server you watch. A permission request that carries a good
+/// request id (agent_remote.rs checked it) gets a card, if one can be seen;
+/// everything else is only shown.
+pub(crate) fn take_remote_ask(app: &AppHandle, payload: &Value) {
+    let Some(req) = payload
+        .get("glowtune_req")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+    else {
+        return take_remote(app, payload);
+    };
+    let Some(agents) = app.try_state::<Agents>() else {
+        return;
+    };
+    let agy = text(payload, "glowtune_agent") == "antigravity";
+    let s = crate::current_settings(app);
+    let away = app
+        .try_state::<crate::notch::NotchState>()
+        .map(|st| crate::notch::current_view(&st))
+        .is_some_and(|v| v.away == Some("fullscreen"));
+    let full = agents
+        .remote
+        .lock()
+        .map_or(true, |m| m.len() >= MAX_REMOTE_ASKS);
+    // The same rules as a card on this PC (Antigravity's is behind its switch).
+    if !s.notch_enabled || away || full || (agy && !s.agy_cards) {
+        take_remote(app, payload);
+        crate::agent_remote::send_reply(&req, "pass");
+        return;
+    }
+    let mut p = payload.clone();
+    p["hook_event_name"] = json!("PermissionRequest");
+    p["glowtune_waits"] = json!(true);
+    let Some(ask) = agents.apply_event(&p, now_ms()).0.filter(|a| a.card) else {
+        publish(app);
+        crate::agent_remote::send_reply(&req, "pass");
+        return;
+    };
+    let (tx, rx) = mpsc::channel();
+    if let Ok(mut m) = agents.pending.lock() {
+        m.insert(ask.id, tx);
+    }
+    if let Ok(mut m) = agents.remote.lock() {
+        m.insert(req.clone(), ask.id);
+    }
+    // "A card is coming": the hook keeps waiting for a click.
+    crate::agent_remote::send_reply(&req, "ack");
+    publish(app);
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("glowtune-remote-ask".into())
+        .spawn(move || remote_wait(&app, ask.id, &req, &rx));
+}
+
+/// Waits for the click on a server's card, then tells the server. One short
+/// thread per card (at most MAX_REMOTE_ASKS), gone with the card.
+fn remote_wait(app: &AppHandle, ask_id: u64, req: &str, rx: &mpsc::Receiver<Reply>) {
+    let Some(agents) = app.try_state::<Agents>() else {
+        return;
+    };
+    let forget = || {
+        if let Ok(mut m) = agents.remote.lock() {
+            m.remove(req);
+        }
+    };
+    // The notch must really show the card, as for a card on this PC.
+    if !matches!(rx.recv_timeout(ACK_TIMEOUT), Ok(Reply::Ack)) {
+        agents.uncard(ask_id);
+        forget();
+        publish(app);
+        crate::agent_remote::send_reply(req, "pass");
+        return;
+    }
+    let deadline = std::time::Instant::now() + REMOTE_BUDGET;
+    let word = loop {
+        match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(Reply::Decision(w)) => break Some(w),
+            Ok(Reply::Ack) => {}
+            // Dealt with elsewhere (the hook says it was answered in the
+            // terminal or timed out): nothing left to do here.
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                forget();
+                return;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                if std::time::Instant::now() >= deadline {
+                    break None;
+                }
+            }
+        }
+    };
+    forget();
+    let reply = match word.as_deref() {
+        Some("allow" | "always") => "allow",
+        Some("deny") => "deny",
+        _ => "pass",
+    };
+    match reply {
+        "pass" => agents.uncard(ask_id),
+        _ => agents.settle(ask_id, reply == "allow"),
+    }
+    publish(app);
+    crate::agent_remote::send_reply(req, reply);
+}
+
+/// The server's hook gave up waiting: you answered in its terminal (the work
+/// goes on), or nobody answered in time (the terminal asks).
+pub(crate) fn take_remote_settled(app: &AppHandle, req: &str, terminal: bool) {
+    let Some(agents) = app.try_state::<Agents>() else {
+        return;
+    };
+    let id = agents.remote.lock().ok().and_then(|mut m| m.remove(req));
+    let Some(id) = id else {
+        return;
+    };
+    if terminal {
+        agents.settle(id, true);
+    } else {
+        agents.uncard(id);
+    }
+    publish(app);
+}
+
 /// One relay connection: read its line, act on it, answer if it waits.
 fn handle(app: &AppHandle, conn: &mut dyn Conn) {
     let Some(line) = conn.read_line() else {
         return;
     };
-    let Ok(payload) = serde_json::from_slice::<Value>(&line) else {
+    let Ok(mut payload) = serde_json::from_slice::<Value>(&line) else {
         return;
     };
     let Some(agents) = app.try_state::<Agents>() else {
@@ -554,6 +694,19 @@ fn handle(app: &AppHandle, conn: &mut dyn Conn) {
         let pid = conn.client_pid();
         if pid != 0 {
             crate::session_window::note(&key, pid);
+        }
+    }
+    // Antigravity's command or file write (the relay is waiting): a card if
+    // the switch is on, else only a step, and the relay is let go at once.
+    if payload.get("glowtune_agy_perm").and_then(Value::as_bool) == Some(true) {
+        if crate::current_settings(app).agy_cards {
+            payload["hook_event_name"] = json!("PermissionRequest");
+            payload["glowtune_waits"] = json!(true);
+        } else {
+            agents.apply_event(&payload, now_ms());
+            publish(app);
+            conn.answer("");
+            return;
         }
     }
     let (ask, finished) = agents.apply_event(&payload, now_ms());

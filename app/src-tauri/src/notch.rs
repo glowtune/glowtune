@@ -88,6 +88,8 @@ pub struct View {
     pub shape: String,
     /// "glow", "vinyl" or "none" (the cover).
     pub buddy: String,
+    /// "pause" or "click": what opens the notch.
+    pub open_on: String,
 }
 
 #[derive(Default)]
@@ -97,6 +99,7 @@ struct Wanted {
     scene_behind: bool,
     shape: String,
     buddy: String,
+    open_on: String,
     /// A reminder, alarm or focus alert is waiting: shown even when hidden
     /// by hand or with the scene behind the windows.
     alerting: bool,
@@ -117,6 +120,10 @@ static BEFORE_TYPING: std::sync::atomic::AtomicIsize = std::sync::atomic::Atomic
 static GRAB: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The quick menu is open on the page: a click anywhere else closes it.
 static MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The notch is closed and shows nothing to click: with "open on a pause" it
+/// lets clicks through to whatever is behind it (the cursor is still read, so
+/// resting on it still opens it).
+static IDLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 #[derive(Default)]
 pub struct NotchState {
@@ -157,6 +164,7 @@ pub fn apply(app: &AppHandle, s: &crate::settings::Settings) {
         w.scene_behind = s.stage_enabled && s.stage_layer != "wallpaper";
         w.shape.clone_from(&s.notch_shape);
         w.buddy.clone_from(&s.notch_buddy);
+        w.open_on.clone_from(&s.notch_open_on);
     }
     state.wake.notify_all();
 }
@@ -329,6 +337,12 @@ pub fn notch_rect(rects: Vec<Rect>, dpr: Option<f64>, state: tauri::State<'_, No
     {
         *s = Some(d);
     }
+}
+
+/// The page is closed with nothing to click (true), or not (false).
+#[tauri::command]
+pub fn notch_idle(on: bool) {
+    IDLE.store(on, std::sync::atomic::Ordering::Relaxed);
 }
 
 /// The page's quick menu opened (true) or closed (false).
@@ -511,17 +525,19 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
     let mut dragging = false;
     let mut was_any = false;
     loop {
-        let (enabled, hidden, scene_behind, shape, buddy, alarm) = match state.wanted.lock() {
-            Ok(w) => (
-                w.enabled,
-                w.hidden && !(w.alerting || w.agent_ask),
-                w.scene_behind && !(w.alerting || w.agent_ask),
-                w.shape.clone(),
-                w.buddy.clone(),
-                w.alarm,
-            ),
-            Err(_) => return Ok(()),
-        };
+        let (enabled, hidden, scene_behind, shape, buddy, open_on, alarm) =
+            match state.wanted.lock() {
+                Ok(w) => (
+                    w.enabled,
+                    w.hidden && !(w.alerting || w.agent_ask),
+                    w.scene_behind && !(w.alerting || w.agent_ask),
+                    w.shape.clone(),
+                    w.buddy.clone(),
+                    w.open_on.clone(),
+                    w.alarm,
+                ),
+                Err(_) => return Ok(()),
+            };
         if !enabled {
             return Ok(());
         }
@@ -618,6 +634,7 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
             small,
             shape,
             buddy,
+            open_on: open_on.clone(),
         };
         let changed = state
             .view
@@ -670,6 +687,15 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
             Some((x, y)) => (false, false, rects.iter().any(|r| r.near(x, y))),
             None => (false, false, false),
         };
+        // Closed and nothing to click: clicks go to what's behind it (a browser's
+        // tab, a close button). A file being carried or a slider held still lands.
+        let accept = takes_mouse(
+            accept,
+            IDLE.load(std::sync::atomic::Ordering::Relaxed),
+            &open_on,
+            carrying,
+            grabbed,
+        );
         if accept == ignoring {
             ignoring = !accept;
             set_click_through(&w, ignoring);
@@ -686,6 +712,13 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
         }
         std::thread::sleep(if near || down { NEAR_EVERY } else { FAR_EVERY });
     }
+}
+
+/// Whether the window takes the mouse: the cursor is on a shape (`on_shape`),
+/// unless the notch is closed with nothing to click and opens on a pause
+/// (then clicks pass through), except for a file being carried or a slider held.
+fn takes_mouse(on_shape: bool, idle: bool, open_on: &str, carrying: bool, grabbed: bool) -> bool {
+    on_shape && (open_on == "click" || !idle || carrying || grabbed)
 }
 
 #[cfg(windows)]
@@ -902,6 +935,21 @@ pub(crate) mod win {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_closed_notch_lets_clicks_through_unless_it_opens_on_a_click() {
+        // Closed and idle, opens on a pause: clicks pass through.
+        assert!(!takes_mouse(true, true, "pause", false, false));
+        // Open (not idle): the shape takes the mouse.
+        assert!(takes_mouse(true, false, "pause", false, false));
+        // Opens on a click: the closed notch must take the click.
+        assert!(takes_mouse(true, true, "click", false, false));
+        // A file carried to it, or a slider held, still lands.
+        assert!(takes_mouse(true, true, "pause", true, false));
+        assert!(takes_mouse(true, true, "pause", false, true));
+        // Off the shape: never.
+        assert!(!takes_mouse(false, false, "click", true, true));
+    }
 
     #[test]
     fn only_the_shape_takes_the_mouse() {

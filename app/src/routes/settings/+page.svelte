@@ -40,6 +40,7 @@
     taskbarPlayer: string;
     notchEnabled: boolean;
     notchShape: string;
+    notchOpenOn: string;
     notchBuddy: string;
     agentDing: boolean;
     deskGlow: boolean;
@@ -47,6 +48,8 @@
     deskBreaks: boolean;
     agentServer: string;
     agentServerOn: boolean;
+    agyCards: boolean;
+    localAiNotch: boolean;
     glowHideFullscreen: boolean;
     blockAds: boolean;
     activeTheme: string;
@@ -243,6 +246,7 @@
   onMount(() => {
     const tab = new URLSearchParams(location.search).get("tab");
     if (tab === "theme") section = "themes";
+    else if (tab === "notch-agents") showAgents();
     else if (tab && SECTIONS.some((x) => x.id === tab)) section = tab as SectionId;
     np.start();
     updates.start();
@@ -263,6 +267,11 @@
     invoke<boolean>("discord_ready").then((on) => (discordReady = on)).catch(() => {});
     const unGame = listen<boolean>("game-mode", (e) => (gameOn = e.payload));
     const unTab = listen<string>("settings-tab", (e) => {
+      if (e.payload === "notch-agents") {
+        query = "";
+        showAgents();
+        return;
+      }
       const tab = e.payload === "theme" ? "themes" : e.payload;
       if (SECTIONS.some((x) => x.id === tab)) {
         section = tab as SectionId;
@@ -422,6 +431,20 @@
   const norm = (t: string | null) => (t ?? "").replace(/\s+/g, " ").trim().toLowerCase();
 
   /** Opens the setting's section, scrolls to it and highlights it. */
+  /** Opens the Notch section and scrolls to its "AI agents" card. */
+  async function showAgents() {
+    section = "notch";
+    const until = performance.now() + 1500;
+    while (performance.now() < until) {
+      await tick();
+      await new Promise((r) => requestAnimationFrame(r));
+      const el = document.querySelector<HTMLElement>(".content .body #agents-card");
+      if (!el) continue;
+      el.scrollIntoView({ block: "start", behavior: "smooth" });
+      return;
+    }
+  }
+
   async function go(hit: SettingHit) {
     query = "";
     section = hit.section as SectionId;
@@ -1111,6 +1134,25 @@
                   >
                 {/each}
               </div>
+              <p class="hint">What opens it</p>
+              <div class="chips" role="radiogroup" aria-label="What opens the notch">
+                {#each [{ id: "pause", name: "Resting on it" }, { id: "click", name: "A click" }] as st}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchOpenOn === st.id}
+                    class:on={s.notchOpenOn === st.id}
+                    onclick={() => {
+                      if (s) s.notchOpenOn = st.id;
+                      commit();
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
+              <p class="hint">
+                {s.notchOpenOn === "click"
+                  ? "Click the notch to open it. Hovering never opens it, but a click on the closed notch opens it instead of reaching what's behind it."
+                  : "It opens when the cursor rests on it for a moment. While it's closed, clicks go straight through to what's behind it, like a browser's tabs."}
+              </p>
               <p class="hint">Who sits in the notch</p>
               <div class="chips" role="radiogroup" aria-label="Who sits in the notch">
                 {#each [{ id: "glow", name: "Glow" }, { id: "vinyl", name: "Vinyl" }, { id: "none", name: "Just the cover" }] as st}
@@ -1127,7 +1169,7 @@
               </div>
             {/if}
           </div>
-          <div class="card">
+          <div class="card" id="agents-card">
             <h3>AI agents</h3>
             {#if s.notchEnabled}
               <p class="hint">See what your AI coding tools are doing from the notch: what they're working on, when they finish, and their questions and permission asks.</p>
@@ -1182,6 +1224,30 @@
                 {/if}
               </div>
             {/each}
+            {#if tools.some((t) => t.id === "antigravity" && t.installed) || s.agentServerOn}
+              <div class="row">
+                <div>
+                  <h3 class="sub">Antigravity: ask on the notch</h3>
+                  <p class="hint">Show a card before Antigravity runs a command or writes a file, on this PC or on a server you watch. Antigravity can't say which ones it would have asked about, so every one waits for your click.</p>
+                </div>
+                <label class="switch">
+                  <input type="checkbox" bind:checked={s.agyCards} onchange={commit} />
+                  <span aria-hidden="true"></span>
+                  <span class="sr">Antigravity: ask on the notch</span>
+                </label>
+              </div>
+            {/if}
+            <div class="row">
+              <div>
+                <h3 class="sub">Local models on the notch</h3>
+                <p class="hint">Show Ollama or llama.cpp on the notch while a model on this PC writes a reply, in the Ollama app, a terminal or any program. Glowtune only watches how busy the model's process is. It never sees your chat.</p>
+              </div>
+              <label class="switch">
+                <input type="checkbox" bind:checked={s.localAiNotch} onchange={commit} />
+                <span aria-hidden="true"></span>
+                <span class="sr">Local models on the notch</span>
+              </label>
+            </div>
             {#if hiddenTools.length}
               <button class="link" onclick={() => (moreTools = true)}>More tools: {hiddenTools.map((t) => t.name).join(", ")}</button>
             {/if}

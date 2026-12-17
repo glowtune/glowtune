@@ -56,6 +56,9 @@ pub struct Settings {
     pub notch_enabled: bool,
     /// "notch" (joined to the top edge) or "island" (floating just below it).
     pub notch_shape: String,
+    /// What opens the notch: "pause" (the cursor rests on it a moment; clicks
+    /// pass through while it's closed) or "click" (a click on it).
+    pub notch_open_on: String,
     /// Who sits in the notch: "glow" (the little character), "vinyl" (a
     /// record with a face) or "none" (just the cover).
     pub notch_buddy: String,
@@ -73,6 +76,12 @@ pub struct Settings {
     pub agent_server: String,
     /// Watch `agent_server` now.
     pub agent_server_on: bool,
+    /// Antigravity's commands and file writes wait for a click on the notch.
+    /// Off by default: Antigravity can't say which ones it would have asked.
+    pub agy_cards: bool,
+    /// A model server on this PC (Ollama, llama.cpp) shows on the notch while
+    /// it writes a reply. It only watches how busy the model's process is.
+    pub local_ai_notch: bool,
     /// Mini player size: s, m, l.
     pub player_size: String,
     /// Mini player look: glass, disc, card, pill, lyric.
@@ -238,6 +247,7 @@ impl Default for Settings {
             taskbar_player: "off".to_string(),
             notch_enabled: true,
             notch_shape: "notch".to_string(),
+            notch_open_on: "pause".to_string(),
             notch_buddy: "glow".to_string(),
             agent_ding: true,
             desk_glow: false,
@@ -245,6 +255,8 @@ impl Default for Settings {
             desk_breaks: true,
             agent_server: String::new(),
             agent_server_on: false,
+            agy_cards: false,
+            local_ai_notch: true,
             intro_seen: Some(false),
             active_theme: DEFAULT_THEME.to_string(),
             use_theme: true,
@@ -464,6 +476,9 @@ impl Settings {
         }
         if !matches!(self.notch_shape.as_str(), "notch" | "island") {
             self.notch_shape = "notch".to_string();
+        }
+        if !matches!(self.notch_open_on.as_str(), "pause" | "click") {
+            self.notch_open_on = "pause".to_string();
         }
         if !matches!(self.notch_buddy.as_str(), "glow" | "vinyl" | "none") {
             self.notch_buddy = "glow".to_string();

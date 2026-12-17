@@ -50,6 +50,13 @@ Glowtune follows whatever you play and puts it on your desktop: the album's colo
 
 **Stays out of the way.** Start a full-screen game and Glowtune goes light by itself. Cover the scene with a window and it sleeps. Pause the music and it does nothing at all.
 
+## New in 0.8.1
+
+- **Your own model shows on the notch.** While a model on your PC writes a reply (the Ollama app, `ollama run`, llama.cpp), the notch shows it, with nothing to set up. Glowtune only watches how busy the model's process is; it never sees your chat.
+- **Allow / Deny on a server too.** Claude Code and Antigravity on a server you watch over your own SSH can now ask on the notch, after a one-time setup command you paste on that server.
+- **Antigravity** questions are answered on the card, and its permission cards can be turned on in Settings.
+- **The closed notch lets clicks through** to the page behind it, and opens after a short pause (or on a click, if you prefer).
+
 ## New in 0.8
 
 - **The notch.** A small black notch at the top of your screen: the cover and beat, a peek with the song's name, and a little player when you rest the cursor on it (drag to seek, volume, the line being sung). On by default; Ctrl+Alt+I hides it.

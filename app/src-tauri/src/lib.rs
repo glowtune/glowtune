@@ -27,6 +27,8 @@ mod glow;
 mod hires;
 mod hotkeys;
 mod hub;
+#[cfg_attr(not(windows), allow(dead_code))]
+mod local_models;
 mod lyrics_gate;
 #[cfg(windows)]
 mod lyrics_listen;
@@ -860,6 +862,8 @@ async fn open_settings_tab(tab: String, app: AppHandle) -> Result<(), String> {
             | "themes"
             | "store"
             | "player"
+            | "notch"
+            | "notch-agents"
             | "listening"
             | "keys"
             | "about"
@@ -1669,6 +1673,7 @@ pub fn run() {
             game_mode::game_mode,
             game_mode::set_game_mode,
             notch::notch_rect,
+            notch::notch_idle,
             desk::desk_rect,
             desk::desk_grab,
             desk::desk_home,
@@ -1888,6 +1893,7 @@ pub fn run() {
             planner::start(app.handle(), app.path().app_config_dir()?);
             agents::start(app.handle());
             agent_remote::start(app.handle());
+            local_models::start(app.handle());
             notch::apply(app.handle(), &current_settings(app.handle()));
             desk::apply(app.handle(), &current_settings(app.handle()));
             {

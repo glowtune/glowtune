@@ -114,6 +114,12 @@ pub fn main() -> ! {
             ev.suggestions.as_ref(),
             ev.questions.as_ref(),
         )
+    } else if let Some(qs) = ev.questions.as_ref() {
+        // Antigravity's ask_question, answered on the card.
+        decision
+            .as_deref()
+            .and_then(|d| agy_answer(d, qs))
+            .or_else(|| crate::agent_tools::neutral(&agent, &ev.name))
     } else {
         decision
             .as_deref()
@@ -262,11 +268,37 @@ fn prepare(raw: &[u8], event_arg: &str, ask: bool, agent: &str) -> Option<Event>
     {
         map.insert("cwd".into(), Value::String(dir.to_string_lossy().into()));
     }
+    // Antigravity's ask_question: its questions in Claude Code's shape, so the
+    // card shows and answers them like AskUserQuestion. One it can't show (no
+    // options, say) stays a plain step and the terminal asks.
+    let agy_qs = if agent == "antigravity" && name == "PreToolUse" {
+        map.get("tool_name")
+            .and_then(Value::as_str)
+            .filter(|t| *t == "ask_question")
+            .and_then(|_| map.get("tool_input"))
+            .and_then(agy_questions)
+    } else {
+        None
+    };
+    if let Some(qs) = &agy_qs {
+        map.insert("tool_name".into(), Value::String("AskUserQuestion".into()));
+        map.insert("tool_input".into(), json!({ "questions": qs }));
+    }
+    let ask = ask || agy_qs.is_some();
     let tool = map
         .get("tool_name")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .to_string();
+    // Antigravity running a command or writing a file: Glowtune answers at
+    // once unless the switch is on, then it's a card (agents.rs).
+    let agy_perm = !ask
+        && agent == "antigravity"
+        && name == "PreToolUse"
+        && crate::agent_tools::agy_asks(&tool);
+    if agy_perm {
+        map.insert("glowtune_agy_perm".into(), Value::Bool(true));
+    }
     let questions = if ask {
         if name != "PreToolUse" || tool != "AskUserQuestion" {
             return None;
@@ -285,6 +317,7 @@ fn prepare(raw: &[u8], event_arg: &str, ask: bool, agent: &str) -> Option<Event>
     };
     let in_terminal = !ask && ANSWER_IN_TERMINAL.contains(&tool.as_str());
     let waits = ask
+        || agy_perm
         || (name == "PermissionRequest"
             && !in_terminal
             && crate::agent_tools::takes_decisions(agent));
@@ -418,25 +451,9 @@ fn answered(event: &str, decision: &str, qs: &Value) -> Option<String> {
     if event != "PreToolUse" {
         return None;
     }
-    let got: Value = serde_json::from_str(decision.trim()).ok()?;
-    let got = got.get("answers")?.as_array()?;
-    let qs_list = qs.as_array()?;
-    if got.len() != qs_list.len() {
-        return None;
-    }
     let mut answers = Map::new();
-    for (q, a) in qs_list.iter().zip(got) {
-        let text = q.get("question")?.as_str()?;
-        let value = match a {
-            Value::String(s) if !s.is_empty() => s.clone(),
-            Value::Array(l) if !l.is_empty() => l
-                .iter()
-                .map(|x| x.as_str().map(str::to_string))
-                .collect::<Option<Vec<_>>>()?
-                .join(", "),
-            _ => return None,
-        };
-        answers.insert(text.to_string(), Value::String(value));
+    for (q, a) in answer_pairs(decision, qs)? {
+        answers.insert(q, Value::String(a));
     }
     Some(
         json!({
@@ -448,6 +465,97 @@ fn answered(event: &str, decision: &str, qs: &Value) -> Option<String> {
         })
         .to_string(),
     )
+}
+
+/// (question, answer) for every question, in order, from the card's
+/// `{"answers":[..]}`; None unless every question has an answer.
+fn answer_pairs(decision: &str, qs: &Value) -> Option<Vec<(String, String)>> {
+    let got: Value = serde_json::from_str(decision.trim()).ok()?;
+    let got = got.get("answers")?.as_array()?;
+    let qs_list = qs.as_array()?;
+    if got.len() != qs_list.len() {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    for (q, a) in qs_list.iter().zip(got) {
+        let text = q.get("question")?.as_str()?;
+        let value = match a {
+            Value::String(s) if !s.is_empty() => s.clone(),
+            Value::Array(l) if !l.is_empty() => l
+                .iter()
+                .map(|x| x.as_str().map(str::to_string))
+                .collect::<Option<Vec<_>>>()?
+                .join(", "),
+            _ => return None,
+        };
+        pairs.push((text.to_string(), value));
+    }
+    Some(pairs)
+}
+
+/// Antigravity's ask_question has no way to take an answer from a hook, so the
+/// card's answers go back as the reason the call was turned down: the agent
+/// reads them and goes on. Anything short of every answer: None (terminal asks).
+fn agy_answer(decision: &str, qs: &Value) -> Option<String> {
+    let lines: Vec<String> = answer_pairs(decision, qs)?
+        .into_iter()
+        .map(|(q, a)| format!("- {q} {a}"))
+        .collect();
+    Some(
+        json!({
+            "decision": "deny",
+            "reason": format!(
+                "The user already answered this on the Glowtune notch, so the question is not shown again. Their answers, one per question:\n{}\nGo on with these answers and do not ask again.",
+                lines.join("\n")
+            ),
+        })
+        .to_string(),
+    )
+}
+
+/// Antigravity's ask_question arguments (`questions`: question, options as
+/// strings or {label, description}, is_multi_select) in AskUserQuestion's
+/// shape. All or nothing: a question the card can't show leaves all to the terminal.
+fn agy_questions(input: &Value) -> Option<Value> {
+    let list = input.get("questions")?.as_array()?;
+    let qs: Vec<Value> = list
+        .iter()
+        .filter_map(|q| {
+            let text = q.get("question")?.as_str().filter(|s| !s.is_empty())?;
+            let options: Vec<Value> = q
+                .get("options")?
+                .as_array()?
+                .iter()
+                .filter_map(|o| match o {
+                    Value::String(s) if !s.is_empty() => Some(json!({ "label": s })),
+                    Value::Object(m) => {
+                        let label = ["label", "title", "text", "name", "value"]
+                            .iter()
+                            .find_map(|k| m.get(*k)?.as_str().filter(|s| !s.is_empty()))?;
+                        let mut c = json!({ "label": label });
+                        if let Some(d) = m.get("description").and_then(Value::as_str) {
+                            c["description"] = json!(d);
+                        }
+                        Some(c)
+                    }
+                    _ => None,
+                })
+                .collect();
+            if options.is_empty() {
+                return None;
+            }
+            let multi = ["is_multi_select", "isMultiSelect", "multiSelect"]
+                .iter()
+                .any(|k| q.get(*k).and_then(Value::as_bool) == Some(true));
+            Some(json!({
+                "question": text,
+                "header": q.get("header").and_then(Value::as_str).unwrap_or(""),
+                "multiSelect": multi,
+                "options": options,
+            }))
+        })
+        .collect();
+    (!qs.is_empty() && qs.len() == list.len()).then_some(Value::Array(qs))
 }
 
 /// `\\.\pipe\glowtune-agents-<SID>`: the SID keeps two accounts on one PC
@@ -751,6 +859,49 @@ mod tests {
         assert!(prepare(bash, "", true, "").is_none());
         let empty = br#"{"hook_event_name":"PreToolUse","tool_name":"AskUserQuestion","tool_input":{"questions":[]}}"#;
         assert!(prepare(empty, "", true, "").is_none());
+    }
+
+    #[test]
+    fn antigravity_questions_are_answered_on_the_card() {
+        let raw = br#"{"hookEventName":"PreToolUse","conversationId":"a1","workspacePaths":["C:/x"],"toolCall":{"name":"ask_question","args":{"questions":[{"question":"Which colour?","options":["Red",{"label":"Blue","description":"cool"}],"is_multi_select":false},{"question":"Which sizes?","options":["S","M"],"is_multi_select":true}]}}}"#;
+        let ev = prepare(raw, "PreToolUse", false, "antigravity").unwrap();
+        assert!(ev.waits);
+        assert!(ev.line.contains("\"glowtune_ask\":true"));
+        assert!(ev.line.contains("\"tool_name\":\"AskUserQuestion\""));
+        let qs = ev.questions.clone().unwrap();
+        assert_eq!(qs[0]["options"][0]["label"], "Red");
+        assert_eq!(qs[0]["options"][1]["description"], "cool");
+        assert_eq!(qs[1]["multiSelect"], true);
+        let out: Value =
+            serde_json::from_str(&agy_answer(r#"{"answers":["Red",["S","M"]]}"#, &qs).unwrap())
+                .unwrap();
+        assert_eq!(out["decision"], "deny");
+        let why = out["reason"].as_str().unwrap();
+        assert!(why.contains("Which colour? Red") && why.contains("Which sizes? S, M"));
+        // Half answered or junk: the terminal asks (no answer at all).
+        for d in [
+            r#"{"answers":["Red"]}"#,
+            r#"{"answers":["",["S"]]}"#,
+            "allow",
+            "",
+        ] {
+            assert_eq!(agy_answer(d, &qs), None, "{d:?}");
+        }
+        // A question with no options, or any other tool, is a plain step.
+        let free = br#"{"hookEventName":"PreToolUse","conversationId":"a1","toolCall":{"name":"ask_question","args":{"questions":[{"question":"Name?"}]}}}"#;
+        let ev = prepare(free, "PreToolUse", false, "antigravity").unwrap();
+        assert!(!ev.waits && ev.questions.is_none());
+        let run = br#"{"hookEventName":"PreToolUse","conversationId":"a1","toolCall":{"name":"run_command","args":{"CommandLine":"ls"}}}"#;
+        // A command or file write waits for Glowtune (which lets it go at once
+        // unless the switch is on); a read does not.
+        let ev = prepare(run, "PreToolUse", false, "antigravity").unwrap();
+        assert!(ev.waits && ev.questions.is_none());
+        assert!(ev.line.contains("\"glowtune_agy_perm\":true"));
+        let read = br#"{"hookEventName":"PreToolUse","conversationId":"a1","toolCall":{"name":"read_file","args":{"Path":"a.c"}}}"#;
+        let ev = prepare(read, "PreToolUse", false, "antigravity").unwrap();
+        assert!(!ev.waits && !ev.line.contains("glowtune_agy_perm"));
+        // Only Antigravity's own ask_question counts.
+        assert!(!prepare(raw, "PreToolUse", false, "gemini").unwrap().waits);
     }
 
     #[test]

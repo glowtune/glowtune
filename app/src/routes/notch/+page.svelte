@@ -10,7 +10,6 @@
   import { getCurrentWindow } from "@tauri-apps/api/window";
   import { np, formatTime } from "$lib/nowPlaying.svelte";
   import { Volume } from "$lib/volume.svelte";
-  import { LyricsFollower } from "$lib/lyrics.svelte";
   import { setPalette } from "$lib/glow/engine";
   import { GlowLoop, GlowView } from "$lib/glow/view";
   import QuickMenu from "./QuickMenu.svelte";
@@ -24,7 +23,7 @@
   import { planner, clock, timeOf, chime, ding, type Todo } from "./planner.svelte";
   import type { GlowState } from "$lib/glow/engine";
 
-  type View = { hidden: boolean; away: string | null; small: boolean; shape: string; buddy?: string };
+  type View = { hidden: boolean; away: string | null; small: boolean; shape: string; buddy?: string; openOn?: string };
 
   let view = $state<View>({ hidden: false, away: null, small: false, shape: "notch", buddy: "glow" });
   // Glow, a vinyl record with a face, or just the cover (Settings → Player).
@@ -56,13 +55,6 @@
   const duration = $derived(track?.durationMs ?? null);
   const position = $derived(np.positionAt(now));
   const progress = $derived(duration ? Math.min(1, position / duration) : 0);
-  // The line being sung now (synced lyrics only), under the progress bar.
-  const lyr = new LyricsFollower();
-  $effect(() => {
-    void np.playback;
-    void lyr.lyrics;
-    if (open && tabName === "music") lyr.schedule();
-  });
   // The song position being dragged (0..1), shown in the time label meanwhile.
   let scrub = $state<number | null>(null);
   // The playing app's volume (null = Windows doesn't let us read it: no control).
@@ -131,6 +123,9 @@
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
   let peekTimer: ReturnType<typeof setTimeout> | undefined;
 
+  /** How long the cursor rests on the closed notch before it opens (ms). */
+  const OPEN_PAUSE = 400;
+
   function hover(on: boolean) {
     hovering = on;
     clearTimeout(openTimer);
@@ -141,12 +136,15 @@
       return;
     }
     if (on) {
+      // "Open on a click": resting on it does nothing (see onpointerdowncapture).
+      if (view.openOn === "click") return;
+      // Open on a pause: moving across it, or to click something behind it, doesn't.
       openTimer = setTimeout(() => {
         if (hovering) {
           open = true;
           peek = false;
         }
-      }, 120);
+      }, OPEN_PAUSE);
     } else {
       closeTimer = setTimeout(() => {
         // Typing or a menu open: stay until that's done.
@@ -346,6 +344,12 @@
     invoke("notch_rect", { rects, dpr: devicePixelRatio }).catch(() => {});
   }
 
+  // Closed with nothing to click: Rust lets clicks through to what's behind.
+  const idle = $derived(!open && !alerting && !card && !menu && !dropRect);
+  $effect(() => {
+    invoke("notch_idle", { on: idle }).catch(() => {});
+  });
+
   $effect(() => {
     void [view.hidden, view.away, view.shape, open, peek, small, track, menu, menuEl, alerting, card, q, focusing, busy, doneNote, waiting, dropRect];
     tick().then(sendRect);
@@ -498,7 +502,6 @@
     notchEl?.addEventListener("transitionend", sendRect);
     const stopPlanner = planner.start();
     const stopAgents = agents.start();
-    const stopLyrics = lyr.start();
     const id = setInterval(() => {
       if ((open && np.playing) || planner.data.focus) now = Date.now();
     }, 500);
@@ -513,7 +516,6 @@
       stopGlow();
       stopPlanner();
       stopAgents();
-      stopLyrics();
       removeEventListener("blur", blur);
       clearInterval(ring);
       ro.disconnect();
@@ -594,6 +596,10 @@
   onpointerdowncapture={(e) => {
     outside(e);
     onPointerDown(e);
+    if (view.openOn === "click" && !open && !view.hidden && notchEl?.contains(e.target as Node)) {
+      open = true;
+      peek = false;
+    }
   }}
   onfocusout={onFocusOut}
   onpointerover={onPointerOver}
@@ -766,9 +772,6 @@
                 />
                 <span>{formatTime(duration)}</span>
               </div>
-              {#if lyr.current?.text.trim()}
-                <p class="lyric" aria-live="off">{lyr.current.text}</p>
-              {/if}
             {/if}
           </div>
         </div>
@@ -1596,15 +1599,6 @@
     font-size: 10.5px;
     color: var(--mute);
     font-variant-numeric: tabular-nums;
-  }
-  .lyric {
-    margin: 6px 0 0;
-    font-size: 13px;
-    line-height: 1.4;
-    color: rgba(255, 255, 255, 0.82);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .prog > span {
     min-width: 32px;

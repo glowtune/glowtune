@@ -6,6 +6,8 @@
   import { listen } from "@tauri-apps/api/event";
   import { onMount } from "svelte";
   import { TOOLS } from "./agents.svelte";
+  import { AGY_SERVER_SETUP } from "./agyServer";
+  import { CLAUDE_SERVER_SETUP } from "./claudeServer";
   import ServiceMark from "./ServiceMark.svelte";
 
   type LocalAi = { name: string; running: boolean; models: string[] };
@@ -42,8 +44,6 @@
   const example = $derived(
     `echo '{"agent":"${clean}","event":"working","what":"Reading data.csv"}' >> ~/.glowtune/events.jsonl`,
   );
-  // Claude Code on the server: a hook that keeps only what the notch shows.
-  const claudeHook = `jq -c '{hook_event_name,session_id,cwd,tool_name,tool_input:{description:.tool_input.description}}' >> ~/.glowtune/events.jsonl`;
   const ago = $derived(server.lastAt ? Math.max(0, Math.round((now - server.lastAt) / 1000)) : -1);
 
   onMount(() => {
@@ -128,14 +128,19 @@
     {#if hostError}<span class="bad">{hostError}</span>{/if}
     <div class="field">
       {#if valid}
-        On the server, have your agent add a line to ~/.glowtune/events.jsonl
+        Your own agent adds a line like this (end with "event":"done")
         <div class="cmdrow">
           <span class="cmd" title={example}>{example}</span>
           <button class="copy" onclick={() => copyLine(example, "ex")}>{copiedWhat === "ex" ? "Copied" : "Copy"}</button>
         </div>
         <small
-          >Claude Code there? <button class="link" onclick={() => copyLine(claudeHook, "cc")}
-            >{copiedWhat === "cc" ? "Copied" : "Copy a hook command for it"}</button
+          >Set up the server (needs python3):
+          <button class="link" title="Run it once on the server, then start a new claude session there. Allow and Deny then show on the notch." onclick={() => copyLine(CLAUDE_SERVER_SETUP, "cc")}
+            >{copiedWhat === "cc" ? "Copied" : "Claude Code"}</button
+          >
+          ·
+          <button class="link" title="Run it once on the server, then start a new Antigravity conversation there. Allow and Deny show on the notch if you turned that on in Settings." onclick={() => copyLine(AGY_SERVER_SETUP, "agy")}
+            >{copiedWhat === "agy" ? "Copied" : "Antigravity"}</button
           ></small
         >
       {:else}
@@ -150,7 +155,7 @@
       {:else if server.state === "error"}
         <span class="bad">{server.error}</span>
       {:else}
-        <span>Uses your own ssh and key, reads only new lines. Answer in its terminal.</span>
+        <span>Needs an SSH key already set up for this server: it can't type a password. Check that <b>ssh {host.trim() || "user@server"}</b> logs in without asking for one.</span>
       {/if}
     </div>
   {:else}
@@ -174,6 +179,7 @@
         </span>
       {/each}
     </div>
+    <small>While a model writes a reply, it shows on the notch by itself.</small>
   {/if}
   {/if}
 </div>
@@ -184,6 +190,11 @@
     flex-direction: column;
     gap: 8px;
     min-width: 0;
+    /* The notch is only so tall: what doesn't fit scrolls inside it. */
+    max-height: 200px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: thin;
   }
   .ah {
     display: flex;

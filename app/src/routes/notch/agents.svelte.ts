@@ -42,6 +42,9 @@ export const TOOLS: Record<string, string> = {
   antigravity: "Antigravity",
   cursor: "Cursor",
   copilot: "Copilot CLI",
+  // A model server on this PC, seen working (local_models.rs).
+  ollama: "Ollama",
+  llamacpp: "llama.cpp",
 };
 export const toolName = (agent: string) => TOOLS[agent] ?? agent;
 
