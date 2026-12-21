@@ -26,7 +26,7 @@ Album-colored glow around your screen edges · lyrics in time with the song · a
 
 <br /><br />
 
-**[⬇️ Download for Windows](../../releases/latest)** &nbsp;·&nbsp; **[🛍️ Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)** &nbsp;·&nbsp; [🆕 What's new](#new-in-081) &nbsp;·&nbsp; [🔒 Privacy](PRIVACY.md) &nbsp;·&nbsp; [🐞 Report a bug](#report-a-problem)
+**[⬇️ Download for Windows](../../releases/latest)** &nbsp;·&nbsp; **[🛍️ Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)** &nbsp;·&nbsp; [🆕 What's new](#new-in-081) &nbsp;·&nbsp; [🔒 Privacy](PRIVACY.md) &nbsp;·&nbsp; [🐞 Report a bug](#report-a-problem) &nbsp;·&nbsp; **[☕ Support us](https://ko-fi.com/glowtune)**
 
 [![Latest release](https://img.shields.io/github/v/release/glowtune/glowtune?style=flat-square&label=release)](../../releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/glowtune/glowtune/total?style=flat-square)](../../releases)
@@ -462,6 +462,10 @@ No account, no analytics, no Glowtune server. Your settings, listening stats and
 ## 🐞 Report a problem
 
 [Open an issue](../../issues/new/choose), send it from the app (Settings › Feedback), ask on [our Discord](https://discord.gg/j6sxamF2ds), or email [Preet.saini.0@outlook.com](mailto:Preet.saini.0@outlook.com). Say what you did, what happened and what was playing; a screenshot helps. Security problems: [SECURITY.md](SECURITY.md).
+
+## ☕ Support Glowtune
+
+Glowtune is free and open source. If you enjoy it, you can [buy us a coffee on Ko-fi](https://ko-fi.com/glowtune). Tips are optional, and they help us keep building it.
 
 ## 🛠️ Build from source
 
