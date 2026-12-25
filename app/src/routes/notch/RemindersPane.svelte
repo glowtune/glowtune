@@ -1,112 +1,136 @@
 <script lang="ts">
-  // Reminders: a month to pick a day, that day's reminders and alarms, and a
-  // small form to add one. Rust fires them (planner.rs).
-  import { planner, timeOf } from "./planner.svelte";
+  // Reminders: a month to pick a day (its dots wear the reminders' colors) and
+  // that day's reminders and countdowns; adding one opens the form
+  // (ReminderForm), with a dial in the calendar's place for a countdown.
+  // Rust fires them (planner.rs).
+  import Badge from "./Badge.svelte";
+  import Dial from "./Dial.svelte";
+  import ReminderForm from "./ReminderForm.svelte";
+  import { draft, MAX_MIN } from "./draft.svelte";
+  import { MIN, colorFor, day0, dayName, left, remain, share, span } from "./look";
+  import { planner, timeOf, type Reminder } from "./planner.svelte";
 
-  const today = new Date();
-  const dayKey = (d: Date) => `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
-  let month = $state(new Date(today.getFullYear(), today.getMonth(), 1));
-  let sel = $state(new Date(today.getFullYear(), today.getMonth(), today.getDate()));
-  let adding = $state(false);
-  let time = $state("");
-  let text = $state("");
-  let kind = $state<"reminder" | "alarm">("reminder");
-  let error = $state("");
+  let { now, onfile, onkeys }: { now: number; onfile: (open: boolean) => void; onkeys: () => void } = $props();
 
+  const first = (t: number) => new Date(new Date(t).getFullYear(), new Date(t).getMonth(), 1);
+  let sel = $state(day0(Date.now()));
+  let month = $state(first(Date.now()));
+
+  const today = $derived(day0(now));
   const upcoming = $derived(planner.data.reminders.filter((r) => !r.fired));
-  const marked = $derived(new Set(upcoming.map((r) => dayKey(new Date(r.atMs)))));
-  const cells = $derived.by(() => {
-    const first = (month.getDay() + 6) % 7;
-    return Array.from({ length: 42 }, (_, k) => new Date(month.getFullYear(), month.getMonth(), k - first + 1));
+  /** The day it's on; a countdown is always today's. */
+  const dayOf = (r: Reminder) => (r.totalMs ? today : day0(r.atMs));
+  const dots = $derived.by(() => {
+    const by = new Map<number, string[]>();
+    for (const r of upcoming) {
+      const k = dayOf(r);
+      const c = by.get(k) ?? [];
+      if (c.length < 3 && !c.includes(colorFor(r))) by.set(k, [...c, colorFor(r)]);
+    }
+    return by;
   });
-  const dayList = $derived(upcoming.filter((r) => dayKey(new Date(r.atMs)) === dayKey(sel)));
+  const cells = $derived.by(() => {
+    const skip = (month.getDay() + 6) % 7;
+    return Array.from({ length: 42 }, (_, k) => new Date(month.getFullYear(), month.getMonth(), k - skip + 1).getTime());
+  });
+  const dayList = $derived(
+    upcoming.filter((r) => dayOf(r) === sel).sort((a, b) => Number(Boolean(b.totalMs)) - Number(Boolean(a.totalMs)) || remain(a, now) - remain(b, now)),
+  );
+  const shown = $derived(draft.on ? day0(draft.target(now).at) : sel);
   const title = $derived.by(() => {
-    const s = sel.toLocaleDateString([], { weekday: "long", day: "numeric", month: "short" });
-    return dayKey(sel) === dayKey(today) ? `Today, ${sel.toLocaleDateString([], { day: "numeric", month: "short" })}` : s;
+    const name = dayName(sel, now);
+    return /^To/.test(name) ? `${name}, ${new Date(sel).toLocaleDateString([], { month: "short", day: "numeric" })}` : name;
+  });
+
+  // Past midnight the list moves on to the new day by itself.
+  let was = day0(Date.now());
+  $effect(() => {
+    if (today === was) return;
+    if (sel === was) pick(today);
+    was = today;
   });
 
   function shift(n: number) {
     month = new Date(month.getFullYear(), month.getMonth() + n, 1);
   }
-
-  function startAdd() {
-    const soon = new Date(Date.now() + 60 * 60 * 1000);
-    time = `${String(soon.getHours()).padStart(2, "0")}:00`;
-    text = "";
-    kind = "reminder";
-    error = "";
-    adding = true;
+  function pick(t: number) {
+    if (draft.on) draft.day = t;
+    else sel = t;
+    if (new Date(t).getMonth() !== month.getMonth()) month = first(t);
   }
-
-  async function save(e: SubmitEvent) {
-    e.preventDefault();
-    const [h, m] = time.split(":").map(Number);
-    if (Number.isNaN(h) || Number.isNaN(m)) {
-      error = "Pick a time";
-      return;
-    }
-    const at = new Date(sel.getFullYear(), sel.getMonth(), sel.getDate(), h, m).getTime();
-    try {
-      await planner.addReminder(at, text, kind);
-      adding = false;
-    } catch (err) {
-      error = String(err);
-    }
+  function edit(r?: Reminder) {
+    draft.start(sel, r);
+    month = first(draft.target(Date.now()).at);
   }
+  const PLAY = "M7 5l12 7-12 7z";
 </script>
 
-<div class="rem">
+<div class="rem" style:--k={draft.on ? draft.color : null}>
   <div>
-    <div class="cal-head">
-      <button aria-label="Previous month" onclick={() => shift(-1)}>‹</button>
-      <span>{month.toLocaleDateString([], { month: "long", year: "numeric" })}</span>
-      <button aria-label="Next month" onclick={() => shift(1)}>›</button>
-    </div>
-    <div class="cal">
-      {#each ["M", "T", "W", "T", "F", "S", "S"] as d}<span class="wd">{d}</span>{/each}
-      {#each cells as d}
-        <button
-          class:out={d.getMonth() !== month.getMonth()}
-          class:today={dayKey(d) === dayKey(today)}
-          class:sel={dayKey(d) === dayKey(sel)}
-          class:has={marked.has(dayKey(d))}
-          onclick={() => {
-            sel = d;
-            if (d.getMonth() !== month.getMonth()) month = new Date(d.getFullYear(), d.getMonth(), 1);
-          }}>{d.getDate()}</button
-        >
-      {/each}
-    </div>
+    {#if draft.on && draft.mode === "in"}
+      <Dial value={draft.dur} max={MAX_MIN} onset={(v) => draft.setDur(v)} />
+    {:else}
+      <div class="cal-head">
+        <button aria-label="Previous month" onclick={() => shift(-1)}>‹</button>
+        <span>{month.toLocaleDateString([], { month: "long", year: "numeric" })}</span>
+        <button aria-label="Next month" onclick={() => shift(1)}>›</button>
+      </div>
+      <div class="cal">
+        {#each ["M", "T", "W", "T", "F", "S", "S"] as d}<span class="wd">{d}</span>{/each}
+        {#each cells as t (t)}
+          <button
+            class:out={new Date(t).getMonth() !== month.getMonth()}
+            class:today={t === today}
+            class:sel={t === shown}
+            disabled={draft.on && t < today}
+            onclick={() => pick(t)}
+            >{new Date(t).getDate()}{#if dots.has(t)}<u>{#each dots.get(t)! as c}<i style:background={c}></i>{/each}</u>{/if}</button
+          >
+        {/each}
+      </div>
+    {/if}
   </div>
   <div class="day">
-    <div class="day-title">
-      <span>{title}</span>
-      {#if !adding}<button onclick={startAdd}>+ Add</button>{/if}
-    </div>
-    {#if adding}
-      <form class="form" onsubmit={save}>
-        <div class="line">
-          <input type="time" bind:value={time} aria-label="Time" />
-          <input class="what" bind:value={text} placeholder="What to remember" maxlength="200" autocomplete="off" aria-label="Reminder" />
-        </div>
-        <div class="line">
-          <div class="chips" role="radiogroup" aria-label="Kind">
-            <button type="button" role="radio" aria-checked={kind === "reminder"} onclick={() => (kind = "reminder")}>Reminder</button>
-            <button type="button" role="radio" aria-checked={kind === "alarm"} onclick={() => (kind = "alarm")}>Alarm</button>
-          </div>
-          <button type="button" class="ghost" onclick={() => (adding = false)}>Cancel</button>
-          <button class="main">Save</button>
-        </div>
-        {#if error}<p class="err">{error}</p>{/if}
-      </form>
+    {#if draft.on}
+      <ReminderForm
+        {now}
+        {onfile}
+        {onkeys}
+        onsaved={(at) => {
+          sel = draft.mode === "in" ? day0(Date.now()) : day0(at);
+          month = first(sel);
+        }}
+      />
     {:else}
+      <div class="day-title">
+        <span>{title}</span>
+        <button onclick={() => edit()}>+ Add</button>
+      </div>
       <ul class="rlist">
         {#each dayList as r (r.id)}
-          <li>
-            <time>{timeOf(r.atMs)}</time>
-            <span class="t">{r.text}</span>
-            <span class="kind">{r.kind === "alarm" ? "Alarm" : "Reminder"}</span>
-            <button class="x" aria-label={`Remove ${r.text}`} onclick={() => planner.removeReminder(r.id)}>×</button>
+          {@const run = Boolean(r.totalMs)}
+          {@const paused = r.pausedMs !== undefined}
+          <li style:--k={colorFor(r)}>
+            <button class="hit" aria-label={`Change ${r.text}`} onclick={() => edit(r)}></button>
+            <Badge {r} left={run ? share(r, now) : null} />
+            <div class="n">
+              <p>{r.text}</p>
+              <small>
+                {#if paused}Paused{:else if run}Ends at {timeOf(r.atMs)}{:else}{r.kind === "alarm" ? "Alarm, in" : "In"} {span(Math.max(0, Math.round((r.atMs - now) / MIN)))}{/if}
+              </small>
+            </div>
+            <time class:live={run}>{run ? left(remain(r, now)) : timeOf(r.atMs)}</time>
+            <div class="tools">
+              {#if run}
+                <button aria-label={paused ? "Go on" : "Pause"} onclick={() => planner.pauseReminder(r.id)}>
+                  <svg viewBox="0 0 24 24">{#if paused}<path d={PLAY} />{:else}<path d="M8 5v14M16 5v14" stroke-width="4" />{/if}</svg>
+                </button>
+                <button onclick={() => planner.moreReminder(r.id, 5)}>+5 min</button>
+              {/if}
+              <button aria-label={`Remove ${r.text}`} onclick={() => planner.removeReminder(r.id)}>
+                <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18" stroke-width="2.6" /></svg>
+              </button>
+            </div>
           </li>
         {:else}
           <li class="empty">Nothing on this day.</li>
@@ -120,7 +144,10 @@
   .rem {
     display: grid;
     grid-template-columns: 196px 1fr;
-    gap: 16px;
+    gap: 18px;
+  }
+  .rem > * {
+    min-width: 0;
   }
   .cal-head {
     display: flex;
@@ -145,172 +172,162 @@
     padding-bottom: 2px;
   }
   .cal button {
-    border-radius: 7px;
-    height: 22px;
     position: relative;
+    height: 24px;
+    padding-bottom: 4px;
+    border-radius: 8px;
     font-size: 11px;
   }
-  .cal button:hover {
+  .cal button:hover:enabled {
     background: rgba(255, 255, 255, 0.07);
   }
-  .cal button.out {
-    color: rgba(255, 255, 255, 0.22);
+  .cal .out,
+  .cal button:disabled {
+    color: rgba(255, 255, 255, 0.26);
   }
-  .cal button.today {
+  .cal button:disabled {
+    cursor: default;
+  }
+  .cal .today {
     color: var(--c3);
     font-weight: 700;
   }
-  .cal button.sel {
-    background: rgba(255, 255, 255, 0.14);
+  .cal .sel {
+    background: rgba(255, 255, 255, 0.16);
   }
-  .cal button.has::after {
-    content: "";
+  u {
     position: absolute;
-    left: 50%;
+    left: 0;
+    right: 0;
     bottom: 2px;
-    width: 3px;
-    height: 3px;
-    border-radius: 50%;
-    background: var(--warn);
-    transform: translateX(-50%);
+    display: flex;
+    justify-content: center;
+    gap: 2px;
   }
-  .day {
-    min-width: 0;
+  u i {
+    width: 4px;
+    height: 4px;
+    border-radius: 50%;
   }
   .day-title {
-    font-size: 12.5px;
-    color: var(--mute);
-    margin-bottom: 6px;
     display: flex;
     justify-content: space-between;
     align-items: center;
+    height: 24px;
+    margin-bottom: 6px;
+    font-size: 12.5px;
+    color: var(--mute);
   }
   .day-title button {
-    background: rgba(255, 255, 255, 0.1);
+    padding: 3px 13px;
     border-radius: 99px;
-    padding: 2px 10px;
-    font-size: 12px;
+    background: rgba(255, 255, 255, 0.14);
+    font-size: 12.5px;
     color: var(--ink);
   }
   .rlist {
     list-style: none;
     margin: 0;
-    padding: 0;
+    padding: 0 2px 0 0;
     display: grid;
-    gap: 6px;
-    max-height: 168px;
+    gap: 5px;
+    max-height: 172px;
     overflow: auto;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
   }
-  .rlist li {
+  li {
+    position: relative;
     display: grid;
-    grid-template-columns: 64px 1fr auto auto;
-    gap: 8px;
+    grid-template-columns: 32px 1fr auto;
+    gap: 11px;
     align-items: center;
-    padding: 6px 6px 6px 10px;
-    border-radius: 10px;
-    background: rgba(255, 255, 255, 0.05);
-    font-size: 13px;
+    height: 46px;
+    padding: 0 12px 0 7px;
+    border-radius: 13px;
+    background: rgba(255, 255, 255, 0.07);
   }
-  .rlist time {
-    font-variant-numeric: tabular-nums;
-    color: var(--warn);
-    font-weight: 600;
-    font-size: 12.5px;
+  li:hover {
+    background: rgba(255, 255, 255, 0.11);
   }
-  .t {
+  .hit {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+  }
+  .n {
     min-width: 0;
+  }
+  .n p {
+    margin: 0;
+    font-size: 13.5px;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .kind {
-    font-size: 11px;
+  .n small {
+    display: block;
+    margin-top: -1px;
+    font-size: 11.5px;
     color: var(--mute);
   }
-  .x {
-    width: 22px;
-    height: 22px;
-    border-radius: 50%;
-    color: var(--mute);
-    font-size: 16px;
-    line-height: 1;
-    opacity: 0;
+  time {
+    font-size: 13.5px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
   }
-  li:hover .x,
-  .x:focus-visible {
-    opacity: 1;
+  .live {
+    font-size: 17px;
+    color: color-mix(in oklab, var(--k) 78%, white);
   }
-  .x:hover {
-    background: rgba(255, 255, 255, 0.1);
-    color: var(--ink);
-  }
-  .rlist .empty {
-    background: none;
-    color: var(--mute);
-    grid-template-columns: 1fr;
-  }
-  .form {
-    display: grid;
-    gap: 8px;
-  }
-  .line {
-    display: flex;
-    gap: 6px;
-    align-items: center;
-  }
-  input {
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 8px;
-    color: var(--ink);
-    padding: 5px 8px;
-    font: inherit;
-    font-size: 12.5px;
-    outline: none;
-    color-scheme: dark;
-    user-select: text;
-  }
-  input:focus {
-    border-color: color-mix(in oklab, var(--c1) 60%, white);
-  }
-  .what {
-    flex: 1;
-    min-width: 0;
-  }
-  .chips {
+  .tools {
+    position: absolute;
+    right: 6px;
+    top: 8px;
     display: flex;
     gap: 4px;
-    margin-right: auto;
-  }
-  .chips button {
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    padding-left: 26px;
     border-radius: 99px;
-    padding: 3px 10px;
-    font-size: 12px;
-    color: var(--mute);
+    background: linear-gradient(90deg, transparent, #2a2830 22px);
+    opacity: 0;
+    pointer-events: none;
   }
-  .chips button[aria-checked="true"] {
+  li:hover .tools,
+  li:focus-within .tools {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .tools button {
+    display: grid;
+    place-items: center;
+    min-width: 30px;
+    height: 30px;
+    padding: 0 9px;
+    border-radius: 99px;
     background: rgba(255, 255, 255, 0.12);
-    border-color: rgba(255, 255, 255, 0.3) !important;
-    color: var(--ink);
+    font-size: 12px;
   }
-  .ghost,
-  .main {
-    border-radius: 99px;
-    padding: 4px 12px;
-    font-size: 12.5px;
+  .tools button:hover {
+    background: rgba(255, 255, 255, 0.22);
   }
-  .ghost {
+  .tools svg {
+    width: 13px;
+    height: 13px;
+    fill: currentColor;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .rlist .empty {
+    display: block;
+    height: auto;
+    padding: 14px 2px;
+    background: none;
+    font-size: 13px;
     color: var(--mute);
   }
-  .main {
-    background: rgba(255, 255, 255, 0.92);
-    color: #0b0a10;
-    font-weight: 600;
-  }
-  .err {
-    margin: 0;
-    font-size: 12px;
-    color: #ff9b9b;
+  button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 1px;
   }
 </style>

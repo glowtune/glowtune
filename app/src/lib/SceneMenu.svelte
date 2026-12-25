@@ -7,7 +7,10 @@
   import { cubicOut } from "svelte/easing";
   import ColorWheel from "./ColorWheel.svelte";
   import SoundControls, { type SoundSettings } from "./SoundControls.svelte";
-  import { LYRICS, CLOCKS, WALLS } from "./sceneLooks";
+  import LookPicker from "./LookPicker.svelte";
+  import { GlowShape, GLOWS, GLOW_NOTES, PARTICLES } from "./glowShape.svelte";
+  import { LYRICS, CLOCKS, WALLS, ARTS, DOCKS, type Choice } from "./sceneLooks";
+  import type { ShuffleKey, ShuffleSec } from "./screens";
 
   export type SceneSettings = Record<string, unknown> & {
     glowEnabled: boolean;
@@ -30,6 +33,7 @@
     artworkColors: boolean;
     customColors: string[];
     scenePresets?: Preset[];
+    shuffle?: Partial<Record<ShuffleKey, ShuffleSec>>;
   } & SoundSettings;
   export type Preset = { name: string; look: Record<string, unknown> };
 
@@ -44,6 +48,7 @@
     onstore,
     onedit,
     onreset,
+    onroll,
     lyricsView = false,
     onoff,
   }: {
@@ -58,6 +63,8 @@
     onedit: () => void;
     /** Puts every block (clock, album, lyrics, lists, dock) back where it started. */
     onreset: () => void;
+    /** A new look now: one section, or every one that shuffles. */
+    onroll: (k?: ShuffleKey) => void;
     lyricsView?: boolean;
     onoff: () => void;
   } = $props();
@@ -172,64 +179,16 @@
 
   // The glow's shape and particles live in the active theme: the menu reads
   // it, changes one field and saves it (finer controls stay in Settings).
-  const GLOWS = [
-    { id: "ambient", name: "Ambient" },
-    { id: "still", name: "Still" },
-    { id: "pulse", name: "Pulse" },
-    { id: "orbit", name: "Orbit" },
-    { id: "distortion", name: "Ribbons" },
-    { id: "lava-lamp", name: "Lava" },
-    { id: "comet", name: "Comets" },
-    { id: "aurora", name: "Aurora" },
-    { id: "bars", name: "Equalizer" },
-    { id: "neon", name: "Neon" },
-    { id: "tide", name: "Tide" },
-  ];
-  const PARTICLES = [
-    { id: "off", name: "Off" },
-    { id: "dots", name: "Dots" },
-    { id: "stars", name: "Stars" },
-    { id: "dust", name: "Dust" },
-    { id: "embers", name: "Embers" },
-    { id: "snow", name: "Snow" },
-    { id: "fireflies", name: "Fireflies" },
-    { id: "bubbles", name: "Bubbles" },
-  ];
-  type Glow = { effect: string; particles: string };
-  let glow = $state<Glow | null>(null);
-  let glowError = $state("");
+  const glow = new GlowShape();
+  const readGlow = () => glow.read();
   let particlesOpen = $state(false);
-  function readGlow() {
-    invoke<{ glow: Glow }>("get_theme")
-      .then((t) => (glow = { effect: t.glow.effect, particles: t.glow.particles }))
-      .catch(() => (glow = null));
-  }
   $effect(() => {
-    if (open === "light") readGlow();
+    if (open === "light" || settings.shuffle?.light?.on) readGlow();
   });
-  async function setGlow(key: keyof Glow, value: string) {
-    if (glow) glow = { ...glow, [key]: value };
-    try {
-      const t = await invoke<{ glow: Record<string, unknown> }>("get_theme");
-      t.glow[key] = value;
-      await invoke("save_theme", { theme: t });
-      glowError = "";
-    } catch (e) {
-      glowError = String(e);
-    }
-  }
-  const ARTS = [
-    { id: "tilt", name: "Tilt" },
-    { id: "print", name: "Print" },
-    { id: "vinyl", name: "Vinyl" },
-    { id: "glow", name: "Glow" },
-  ];
-  const DOCKS = [
-    { id: "bar", name: "Bar" },
-    { id: "pill", name: "Pill" },
-    { id: "islands", name: "Islands" },
-    { id: "line", name: "Line" },
-  ];
+  $effect(() => {
+    const off = listen("themes-changed", () => readGlow());
+    return () => void off.then((f) => f());
+  });
   const EXTRA = ["#ffb13d", "#3dffa8", "#a63dff"];
 
   function setCount(n: number) {
@@ -244,7 +203,30 @@
   }
   const NAMES = ["Primary", "Secondary", "Third"];
 
+  // ── Shuffle ── each section can pick a random look from the ones you tick
+  // on every new song (never the same twice in a row). Only the ticks are saved.
+  const SHUFFLE_KEYS: ShuffleKey[] = ["lyrics", "wallpaper", "light", "art", "clock", "dock"];
+  const sec = (k: ShuffleKey): ShuffleSec => settings.shuffle?.[k] ?? { on: false, picks: [] };
+  const fullShuffle = () => Object.fromEntries(SHUFFLE_KEYS.map((k) => [k, sec(k)])) as Record<ShuffleKey, ShuffleSec>;
+  const curLook = (k: ShuffleKey): string =>
+    k === "lyrics" ? settings.stageLyricsStyle
+    : k === "wallpaper" ? settings.stageWallpaper
+    : k === "light" ? (glow.now?.effect ?? "ambient")
+    : k === "art" ? settings.stageArtStyle
+    : k === "clock" ? settings.stageClockStyle
+    : settings.stageDockStyle;
+  function setShuffle(k: ShuffleKey, patch: Partial<ShuffleSec>) {
+    save({ shuffle: { ...fullShuffle(), [k]: { ...sec(k), ...patch } } });
+  }
+  const shuffling = $derived(SHUFFLE_KEYS.filter((k) => sec(k).on).length);
+  function shuffleAll(on: boolean) {
+    const all = fullShuffle();
+    for (const k of SHUFFLE_KEYS) all[k] = { on, picks: on && all[k].picks.length === 0 ? [curLook(k)] : all[k].picks };
+    save({ shuffle: all });
+  }
+
   const ICON = {
+    dice: "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM8.5 8.5h.01M15.5 8.5h.01M12 12h.01M8.5 15.5h.01M15.5 15.5h.01",
     colors: "M12 3a9 9 0 1 0 0 18c1 0 1.5-.8 1.5-1.6 0-1.2-1-1.4-1-2.4 0-.8.7-1.5 1.5-1.5H16a5 5 0 0 0 5-5c0-4.1-4-7.5-9-7.5z",
     light: "M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1 7 17M17 7l2.1-2.1M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8z",
     wall: "M3 5h18v14H3zM3 15l5-5 4 4 3-3 6 6",
@@ -274,6 +256,10 @@
   />
 {/snippet}
 
+{#snippet looks(k: ShuffleKey, list: Choice[], cur: string, pick: (id: string) => void, what: string)}
+  <LookPicker {list} {cur} sec={sec(k)} {what} onpick={pick} onsec={(v) => setShuffle(k, v)} onroll={() => onroll(k)} />
+{/snippet}
+
 {#snippet head(id: string, icon: string, label: string, swKey: keyof SceneSettings | null)}
   <div class="head">
     <button class="open" aria-expanded={open === id} onclick={() => toggle(id)}>
@@ -297,6 +283,13 @@
 
 <div class="menu">
   <p class="title">Glowtune</p>
+
+  <div class="master">
+    <span class="ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.dice} /></svg></span>
+    <span class="mtxt"><span class="name">Shuffle everything</span><span class="sub">{shuffling} of {SHUFFLE_KEYS.length} sections shuffling</span></span>
+    {#if shuffling > 0}<button class="roll" title="Roll everything now" aria-label="Roll everything now" onclick={() => onroll()}><svg viewBox="0 0 24 24" aria-hidden="true"><path d={ICON.dice} /></svg></button>{/if}
+    <input type="checkbox" role="switch" aria-label="Shuffle everything" checked={shuffling === SHUFFLE_KEYS.length} onchange={(e) => shuffleAll((e.currentTarget as HTMLInputElement).checked)} />
+  </div>
 
   <section>
     {@render head("presets", ICON.preset, "Presets", null)}
@@ -364,26 +357,23 @@
           <span>Turn off during full-screen games and videos</span>
           {@render sw("glowHideFullscreen", "Turn off during full-screen games and videos")}
         </label>
-        {#if glow}
+        {#if glow.now}
           <span class="label">Shape</span>
-          <div class="chips" role="radiogroup" aria-label="Glow shape">
-            {#each GLOWS as g}
-              <button role="radio" aria-checked={glow.effect === g.id} class:on={glow.effect === g.id} onclick={() => setGlow("effect", g.id)}>{g.name}</button>
-            {/each}
-          </div>
+          {@render looks("light", GLOWS, glow.now.effect, (id) => glow.set("effect", id), "light shape")}
+          {#if GLOW_NOTES[glow.now.effect]}<p class="hint">{GLOW_NOTES[glow.now.effect]}</p>{/if}
           <button class="subhead" aria-expanded={particlesOpen} onclick={() => (particlesOpen = !particlesOpen)}>
             <span>Particles</span>
-            <span class="now">{PARTICLES.find((p) => p.id === glow?.particles)?.name ?? ""}</span>
+            <span class="now">{PARTICLES.find((p) => p.id === glow.now?.particles)?.name ?? ""}</span>
             <svg class="chev" class:down={particlesOpen} viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6" /></svg>
           </button>
           {#if particlesOpen}
             <div class="chips" role="radiogroup" aria-label="Particles" transition:slide={{ duration: 180, easing: cubicOut }}>
               {#each PARTICLES as p}
-                <button role="radio" aria-checked={glow.particles === p.id} class:on={glow.particles === p.id} onclick={() => setGlow("particles", p.id)}>{p.name}</button>
+                <button role="radio" aria-checked={glow.now.particles === p.id} class:on={glow.now.particles === p.id} onclick={() => glow.set("particles", p.id)}>{p.name}</button>
               {/each}
             </div>
           {/if}
-          {#if glowError}<p class="hint">{glowError}</p>{/if}
+          {#if glow.error}<p class="hint">{glow.error}</p>{/if}
         {/if}
         <p class="hint">Saved in your theme. More options in All settings → Themes.</p>
       </div>
@@ -394,12 +384,12 @@
     {@render head("wall", ICON.wall, "Wallpaper", null)}
     {#if open === "wall"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
-        {@render chips(WALLS, "stageWallpaper")}
+        {@render looks("wallpaper", WALLS, settings.stageWallpaper, (id) => save({ stageWallpaper: id }), "wallpaper")}
         <label class="line">
           <span>Moving background</span>
           {@render sw("stageMotion", "Moving background")}
         </label>
-        {#if ["water", "frost", "halftone", "mosaic", "dots", "living", "aurora", "ascii"].includes(settings.stageWallpaper)}
+        {#if ["water", "frost", "halftone", "mosaic", "dots", "living", "aurora", "ascii", "caustics"].includes(settings.stageWallpaper)}
           <label class="line">
             <span>Pulse to the beat</span>
             {@render sw("stageBeat", "Pulse to the beat")}
@@ -413,7 +403,7 @@
     {@render head("lyrics", ICON.lyrics, "Lyrics", "stageLyrics")}
     {#if open === "lyrics"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
-        {@render chips(LYRICS, "stageLyricsStyle")}
+        {@render looks("lyrics", LYRICS, settings.stageLyricsStyle, (id) => save({ stageLyricsStyle: id }), "lyrics look")}
         <label class="line">
           <span>Hide explicit words</span>
           {@render sw("cleanLyrics", "Hide explicit words")}
@@ -484,7 +474,7 @@
     {@render head("album", ICON.album, "Album art", "stageCard")}
     {#if open === "album"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
-        {@render chips(ARTS, "stageArtStyle")}
+        {@render looks("art", ARTS, settings.stageArtStyle, (id) => save({ stageArtStyle: id }), "album art")}
       </div>
     {/if}
   </section>
@@ -493,7 +483,7 @@
     {@render head("clock", ICON.clock, "Clock", "stageClock")}
     {#if open === "clock"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
-        {@render chips(CLOCKS, "stageClockStyle")}
+        {@render looks("clock", CLOCKS, settings.stageClockStyle, (id) => save({ stageClockStyle: id }), "clock")}
       </div>
     {/if}
   </section>
@@ -522,7 +512,7 @@
     {@render head("dock", ICON.dock, "Dock", "stageDock")}
     {#if open === "dock"}
       <div class="body" transition:slide={{ duration: 220, easing: cubicOut }}>
-        {@render chips(DOCKS, "stageDockStyle")}
+        {@render looks("dock", DOCKS, settings.stageDockStyle, (id) => save({ stageDockStyle: id }), "dock")}
       </div>
     {/if}
   </section>
@@ -705,6 +695,48 @@
   .chips button.on {
     background: linear-gradient(135deg, var(--c1), var(--c2));
     border-color: transparent;
+  }
+  .roll svg,
+  .master .ic svg {
+    width: 15px;
+    height: 15px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .roll {
+    display: grid;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+  }
+  .roll:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+  .master {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin: 2px 6px 8px;
+    padding: 8px 10px;
+    border-radius: 12px;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: rgba(255, 255, 255, 0.04);
+  }
+  .master .mtxt {
+    flex: 1;
+    display: grid;
+    gap: 1px;
+  }
+  .master .sub {
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.55);
   }
   .timing {
     display: grid;

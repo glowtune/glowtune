@@ -23,14 +23,24 @@ export const LYRICS: Choice[] = [
   { id: "poster", name: "Poster" },
   { id: "messages", name: "Messages" },
   { id: "spark", name: "Spark" },
+  { id: "graph", name: "Graph" },
+  { id: "chrome", name: "Chrome" },
+  { id: "editor", name: "Editor" },
+  { id: "spiral", name: "Spiral" },
 ];
 
 export const CLOCKS: Choice[] = [
   { id: "outline", name: "Outline" },
   { id: "solid", name: "Solid" },
   { id: "minimal", name: "Minimal" },
+  { id: "flip", name: "Flip" },
+  { id: "dial", name: "Dial" },
+  { id: "ring", name: "Ring" },
 ];
 
+/** Only as your wallpaper: nothing of ours behind the lyrics, so your own
+ *  Windows wallpaper shows. */
+export const NO_WALL: Choice = { id: "none", name: "None" };
 export const WALLS: Choice[] = [
   { id: "art", name: "Album art" },
   { id: "video", name: "Music video" },
@@ -44,6 +54,7 @@ export const WALLS: Choice[] = [
   { id: "living", name: "Living cover" },
   { id: "aurora", name: "Aurora" },
   { id: "ascii", name: "ASCII cover" },
+  { id: "caustics", name: "Caustics" },
 ];
 
 export const ARTS: Choice[] = [
@@ -51,6 +62,10 @@ export const ARTS: Choice[] = [
   { id: "print", name: "Print" },
   { id: "vinyl", name: "Vinyl" },
   { id: "glow", name: "Glow" },
+  { id: "cassette", name: "Cassette" },
+  { id: "cd", name: "CD" },
+  { id: "polaroid", name: "Polaroid" },
+  { id: "stack", name: "Stack" },
 ];
 
 export const DOCKS: Choice[] = [
@@ -58,4 +73,7 @@ export const DOCKS: Choice[] = [
   { id: "pill", name: "Pill" },
   { id: "islands", name: "Islands" },
   { id: "line", name: "Line" },
+  { id: "orb", name: "Orb" },
+  { id: "ticker", name: "Ticker" },
+  { id: "wave", name: "Wave" },
 ];

@@ -43,7 +43,7 @@
 
 <svelte:window onkeydown={onKey} />
 
-<main style:--c1={palette[0]} style:--c2={palette[1] ?? palette[0]}>
+<main class="pane" style:--c1={palette[0]} style:--c2={palette[1] ?? palette[0]}>
   {#if news}
     <header data-tauri-drag-region>
       <span class="mark" aria-hidden="true">

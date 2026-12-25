@@ -14,10 +14,12 @@ export type DropShape = Look & {
 export function setDropPalette(c1: string, c2: string, c3: string): void;
 
 export class Drop {
-  constructor(cv: HTMLCanvasElement, hooks?: { box?: () => void; rest?: () => void });
+  constructor(cv: HTMLCanvasElement, hooks?: { box?: () => void; rest?: () => void; kept?: () => void });
   readonly mode: "off" | "rest" | "catch" | "swallow" | "box";
   /** The box's size and where Glow sits in it (gxOff from the centre). */
   box: { w: number; h: number; r: number; R: number; gxOff: number; gy: number };
+  /** Where the notch springs to after a swallow, instead of the box. */
+  to: Look | null;
   begin(rest: Look, files: ChipFile[]): void;
   over(x: number, y: number): void;
   leave(): void;

@@ -32,6 +32,11 @@ if [[ "$what" == "all" || "$what" == "ui" ]]; then
   node --test scripts/settings-search.test.ts
   node --test scripts/lyrics-timing.test.ts
   node --test scripts/feedback.test.ts
+  node --test scripts/graph-lyrics.test.ts
+  node --test scripts/chrome-lyrics.test.ts
+  node --test scripts/editor-lyrics.test.ts
+  node --test scripts/spiral-lyrics.test.ts
+  node --test scripts/drop-plan.test.ts
   step "vite build"
   pnpm -C app build
 fi

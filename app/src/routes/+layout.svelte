@@ -51,6 +51,57 @@
   :global(*) {
     box-sizing: border-box;
   }
+  /* Liquid glass (Settings → Themes → Window look): Glowtune draws what's
+     behind the window, bent at its rim; the page adds the glass's own colour,
+     its corners (the same 28px as in liquid.rs) and the light on its edge. */
+  :global(:root.liquid .pane) {
+    --a: calc(0.88 - 0.56 * var(--see, 0.55));
+    --glass-top: color-mix(in oklab, var(--glass, #14111c), #fff 5%);
+    /* Anything can be behind it: the quieter text stays readable. */
+    --ink-soft: color-mix(in oklab, var(--ink) 80%, transparent);
+    --ink-faint: color-mix(in oklab, var(--ink) 60%, transparent);
+    position: relative;
+    isolation: isolate;
+    border-radius: calc(28px / var(--zoom, 1));
+    background: linear-gradient(
+      170deg,
+      rgb(from var(--glass-top) r g b / var(--a)),
+      rgb(from var(--glass, #14111c) r g b / calc(var(--a) + 0.06))
+    );
+    box-shadow:
+      inset 0 12px 24px -16px rgba(255, 255, 255, 0.5),
+      inset 0 -10px 22px -16px rgba(255, 255, 255, 0.3);
+  }
+  :global(:root.liquid.album .pane) {
+    background: linear-gradient(
+      150deg,
+      color-mix(in oklab, color-mix(in oklab, var(--c1) 62%, #000) 40%, rgb(from var(--glass-top) r g b / var(--a))),
+      color-mix(in oklab, color-mix(in oklab, var(--c2) 62%, #000) 36%, rgb(from var(--glass, #14111c) r g b / var(--a)))
+    );
+  }
+  /* The light a glass edge catches: brightest at the top left, a second one across. */
+  :global(:root.liquid .pane::after) {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 5;
+    border-radius: inherit;
+    padding: 1.6px;
+    pointer-events: none;
+    background: conic-gradient(
+      from 300deg,
+      #ffffffe0,
+      #ffffff66 60deg,
+      #ffffff1f 120deg,
+      #ffffffa8 190deg,
+      #ffffff40 250deg,
+      #ffffff1a 310deg,
+      #ffffffe0
+    );
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+  }
   :global(button) {
     font: inherit;
     color: inherit;

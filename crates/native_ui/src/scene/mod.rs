@@ -2,7 +2,7 @@
 //! Mirrors `app/src/routes/stage/+page.svelte`.
 
 mod live;
-mod shader;
+pub(crate) mod shader;
 mod track;
 mod wall;
 mod window;

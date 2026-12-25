@@ -17,6 +17,9 @@ use windows::Win32::System::Diagnostics::ToolHelp::{
 };
 use windows::core::{GUID, Interface};
 
+use std::collections::HashMap;
+use std::time::{Duration, Instant};
+
 /// `root` and every process started (directly or not) by it.
 pub fn process_tree(root: u32) -> Vec<u32> {
     let mut pairs = Vec::new();
@@ -98,23 +101,102 @@ pub fn roots_named(exe: &str) -> Vec<u32> {
 /// Volume controls of every audio session owned by `pids` on the default output.
 /// COM must be initialized on the calling thread.
 pub fn session_volumes(pids: &[u32]) -> windows::core::Result<Vec<(u32, ISimpleAudioVolume)>> {
-    let mut out = Vec::new();
+    let mut all = all_volumes(&default_manager()?)?;
+    all.retain(|(pid, _)| pids.contains(pid));
+    Ok(all)
+}
+
+/// The sessions of the default output device.
+fn default_manager() -> windows::core::Result<IAudioSessionManager2> {
     // SAFETY: standard COM calls; interfaces are reference counted by `windows`.
     unsafe {
         let enumerator: IMMDeviceEnumerator =
             CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL)?;
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole)?;
-        let manager: IAudioSessionManager2 = device.Activate(CLSCTX_ALL, None)?;
+        enumerator
+            .GetDefaultAudioEndpoint(eRender, eConsole)?
+            .Activate(CLSCTX_ALL, None)
+    }
+}
+
+fn all_volumes(
+    manager: &IAudioSessionManager2,
+) -> windows::core::Result<Vec<(u32, ISimpleAudioVolume)>> {
+    let mut out = Vec::new();
+    // SAFETY: standard COM calls; interfaces are reference counted by `windows`.
+    unsafe {
         let sessions = manager.GetSessionEnumerator()?;
         for i in 0..sessions.GetCount()? {
             let control: IAudioSessionControl2 = sessions.GetSession(i)?.cast()?;
             let pid = control.GetProcessId().unwrap_or(0);
-            if pids.contains(&pid) {
-                out.push((pid, control.cast::<ISimpleAudioVolume>()?));
-            }
+            out.push((pid, control.cast::<ISimpleAudioVolume>()?));
         }
     }
     Ok(out)
+}
+
+/// The sessions of one process tree, looked at again and again (ten times a
+/// second until something plays). Listing every process on the PC costs far
+/// more than listing the sessions (6 ms and under 1 ms), so that's only done
+/// when a process that wasn't there before makes sound. One per output
+/// device: make a new one when the default device changes.
+pub struct Watch {
+    root: u32,
+    manager: Option<IAudioSessionManager2>,
+    known: Known,
+}
+
+impl Watch {
+    pub fn new(root: u32) -> Self {
+        Self {
+            root,
+            manager: None,
+            known: Known::default(),
+        }
+    }
+
+    /// COM must be initialized on the calling thread.
+    pub fn volumes(&mut self) -> windows::core::Result<Vec<(u32, ISimpleAudioVolume)>> {
+        let manager = match self.manager.take() {
+            Some(m) => m,
+            None => default_manager()?,
+        };
+        // An error drops the manager: the next look makes a new one.
+        let mut all = all_volumes(&manager)?;
+        self.manager = Some(manager);
+        let pids: Vec<u32> = all.iter().map(|(p, _)| *p).collect();
+        self.known
+            .look(&pids, Instant::now(), || process_tree(self.root));
+        all.retain(|(pid, _)| self.known.ours(*pid));
+        Ok(all)
+    }
+}
+
+/// Which processes making sound belong to the tree.
+#[derive(Default)]
+struct Known {
+    ours: HashMap<u32, bool>,
+    listed: Option<Instant>,
+}
+
+impl Known {
+    /// Windows gives the numbers of ended processes to new ones: look again
+    /// now and then.
+    const FORGET: Duration = Duration::from_secs(10);
+
+    fn look(&mut self, pids: &[u32], now: Instant, tree: impl FnOnce() -> Vec<u32>) {
+        self.ours.retain(|p, _| pids.contains(p));
+        let old = self.listed.is_none_or(|t| now - t >= Self::FORGET);
+        if pids.is_empty() || !old && pids.iter().all(|p| self.ours.contains_key(p)) {
+            return;
+        }
+        let tree = tree();
+        self.ours = pids.iter().map(|p| (*p, tree.contains(p))).collect();
+        self.listed = Some(now);
+    }
+
+    fn ours(&self, pid: u32) -> bool {
+        self.ours.get(&pid).copied().unwrap_or(false)
+    }
 }
 
 /// Mutes or unmutes those sessions. Returns how many were changed.
@@ -132,16 +214,15 @@ pub fn set_muted(pids: &[u32], muted: bool) -> windows::core::Result<usize> {
 /// float, loses nothing when it is turned back up.
 pub const WHISPER: f32 = 1e-4;
 
-/// Turns the tree's sessions down to [`WHISPER`]. Returns `(sessions found,
+/// Turns these sessions down to [`WHISPER`]. Returns `(sessions found,
 /// changes made)`. `remembered` collects the volume each session had before,
 /// for [`restore`].
 pub fn whisper(
-    pids: &[u32],
+    sessions: &[(u32, ISimpleAudioVolume)],
     remembered: &mut Vec<(u32, f32)>,
 ) -> windows::core::Result<(usize, usize)> {
-    let sessions = session_volumes(pids)?;
     let mut changed = 0;
-    for (pid, volume) in &sessions {
+    for (pid, volume) in sessions {
         // SAFETY: COM calls on a live interface.
         unsafe {
             let now = volume.GetMasterVolume()?;
@@ -231,4 +312,34 @@ pub fn describe_all() -> windows::core::Result<Vec<String>> {
         }
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn processes_are_listed_only_when_a_new_one_makes_sound() {
+        let t = Instant::now();
+        let at = |s| t + Duration::from_secs(s);
+        let mut known = Known::default();
+        let never = || -> Vec<u32> { panic!("listed for nothing") };
+        // Nothing plays at all.
+        known.look(&[], t, never);
+        // A game and our window; then the same two.
+        known.look(&[7, 20], t, || vec![1, 20]);
+        assert!(known.ours(20) && !known.ours(7));
+        known.look(&[20, 7], at(1), never);
+        // Another helper of ours starts: seen at once.
+        known.look(&[7, 20, 21], at(2), || vec![1, 20, 21]);
+        assert!(known.ours(21) && !known.ours(7));
+        // It ended, and its number went to somebody else.
+        known.look(&[7, 20], at(3), never);
+        known.look(&[7, 20, 21], at(4), || vec![1, 20]);
+        assert!(!known.ours(21) && known.ours(20));
+        // Every 10 s the list is made again.
+        known.look(&[7, 20, 21], at(13), never);
+        known.look(&[7, 20, 21], at(14), || vec![1, 20, 7]);
+        assert!(known.ours(7));
+    }
 }

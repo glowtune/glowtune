@@ -8,7 +8,9 @@
 //!                 │  the page sends them (notch_rect), a thread reads the
 //!                 │  cursor and turns click-through off only over it
 //!                 ├─ "notch-hover"  cursor entered / left the shape
-//!                 └─ "notch-state"  hidden by hand (wake strip), away, small
+//!                 ├─ "notch-state"  hidden by hand (wake strip), away, small
+//!                 ├─ "notch-volume" a hotkey changed the volume (else a pop-up)
+//!                 └─ "notch-glass"  the glass under the open notch is there
 //!  away (the window is hidden, its webview kept small):
 //!     a full-screen window in front on that screen, or the desktop scene
 //!     running "Behind your windows" (an alert shows anyway; an alarm even
@@ -74,6 +76,39 @@ impl Rect {
     }
 }
 
+/// Where the page wants glass under itself, in its px.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct GlassAsk {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    r: f64,
+    /// Which opening this is: "notch-glass" says it back.
+    turn: u32,
+}
+
+/// The notch's outline as drawn right now, for its light: unlike `Rect`, without
+/// the ears and in motion.
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct Shape {
+    x: f64,
+    y: f64,
+    w: f64,
+    h: f64,
+    /// Its bottom corners.
+    r: f64,
+    island: bool,
+}
+
+/// Where the window is, for the light (physical px).
+#[derive(Clone, Copy, PartialEq)]
+struct Spot {
+    screen: Screen,
+    window: (i32, i32),
+    handle: isize,
+}
+
 /// What the page draws, besides the music.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -90,6 +125,10 @@ pub struct View {
     pub buddy: String,
     /// "pause" or "click": what opens the notch.
     pub open_on: String,
+    /// "black", "melt" or "liquid": what it's made of while open.
+    pub finish: String,
+    /// "rise", "woody" or "bowl": a reminder's sound.
+    pub sound: String,
 }
 
 #[derive(Default)]
@@ -100,13 +139,22 @@ struct Wanted {
     shape: String,
     buddy: String,
     open_on: String,
+    finish: String,
+    sound: String,
     /// A reminder, alarm or focus alert is waiting: shown even when hidden
     /// by hand or with the scene behind the windows.
     alerting: bool,
     /// ...and it's an alarm: shown over a full-screen game or video too.
     alarm: bool,
+    /// ...and it's a reminder: the light takes its color (see `notch_light`).
+    bell: Option<crate::notch_light::Bell>,
     /// An AI agent waits for a click on its card (agents.rs).
     agent_ask: bool,
+    /// What the light says about the agents, and one just finished.
+    light: Option<overlay::LightTone>,
+    finished: bool,
+    /// "wave", "edge" or "off".
+    light_style: String,
 }
 
 /// The page is taking typing (a text box has focus): the window may take
@@ -124,6 +172,12 @@ static MENU: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// lets clicks through to whatever is behind it (the cursor is still read, so
 /// resting on it still opens it).
 static IDLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The light may be on: the overlay wants to know where the notch is.
+static LIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// The notch can be seen: on, not hidden, not away, no game.
+static SEEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// How long the volume and its light stay (a little over the overlay's own).
+const VOLUME_LIT: Duration = Duration::from_millis(2500);
 
 #[derive(Default)]
 pub struct NotchState {
@@ -133,12 +187,125 @@ pub struct NotchState {
     rects: Mutex<Vec<Rect>>,
     /// The page's devicePixelRatio: cursor px → the page's CSS px.
     dpr: Mutex<Option<f64>>,
+    /// Where the cursor last was, in the page's px (for `notch_cursor`).
+    cursor: Mutex<Option<(f64, f64)>>,
     view: Mutex<View>,
+    shape: Mutex<Option<Shape>>,
+    spot: Mutex<Option<Spot>>,
+    /// The volume was last shown then.
+    volume: Mutex<Option<Instant>>,
+    #[cfg(windows)]
+    glass: Mutex<glass::Under>,
 }
 
 impl NotchState {
     fn enabled(&self) -> bool {
         self.wanted.lock().map(|w| w.enabled).unwrap_or(false)
+    }
+}
+
+/// The pointer is on the notch right now (a file let go there goes nowhere).
+#[cfg(windows)]
+pub fn under_pointer(w: &tauri::WebviewWindow) -> bool {
+    let Some(state) = w.try_state::<NotchState>() else {
+        return false;
+    };
+    let (Some((cx, cy)), Ok(at)) = (win::cursor(), w.outer_position()) else {
+        return false;
+    };
+    let dpr = state.dpr.lock().ok().and_then(|d| *d).unwrap_or(1.0);
+    let (x, y) = ((cx - at.x) as f64 / dpr, (cy - at.y) as f64 / dpr);
+    state
+        .rects
+        .lock()
+        .is_ok_and(|r| r.iter().any(|r| r.contains(x, y, HIT_MARGIN)))
+}
+
+fn overlay_of(app: &AppHandle) -> Option<std::sync::Arc<overlay::Overlay>> {
+    app.try_state::<std::sync::Arc<crate::hub::Shared>>()
+        .and_then(|s| s.overlay.clone())
+}
+
+impl NotchState {
+    /// Whether some light follows the notch's motion now.
+    fn lit(&self) -> bool {
+        LIT.load(std::sync::atomic::Ordering::Relaxed)
+            || self
+                .volume
+                .lock()
+                .is_ok_and(|v| v.is_some_and(|t| t.elapsed() < VOLUME_LIT))
+    }
+}
+
+/// Shows a changed volume (0..1) in the notch, and as light along the top edge.
+/// False if the notch can't be seen, or is open (its own slider may be out of
+/// sight): then the pop-up says it.
+pub fn show_volume(app: &AppHandle, level: f32) -> bool {
+    use std::sync::atomic::Ordering::Relaxed;
+    if !SEEN.load(Relaxed) || !IDLE.load(Relaxed) {
+        return false;
+    }
+    let (Some(state), Some(w)) = (app.try_state::<NotchState>(), app.get_webview_window(NOTCH))
+    else {
+        return false;
+    };
+    if w.emit_to(NOTCH, "notch-volume", level).is_err() {
+        return false;
+    }
+    let light = state.wanted.lock().is_ok_and(|w| w.light_style != "off");
+    if light && let Some(overlay) = overlay_of(app) {
+        if let Ok(mut v) = state.volume.lock() {
+            *v = Some(Instant::now());
+        }
+        send_shape(app, &state);
+        overlay.volume_light(level, crate::osd::colors_and_art(app).0);
+    }
+    true
+}
+
+/// Tells the light where the notch is now.
+fn send_shape(app: &AppHandle, state: &NotchState) {
+    let get = || {
+        let shape = (*state.shape.lock().ok()?)?;
+        let spot = (*state.spot.lock().ok()?)?;
+        let dpr = state.dpr.lock().ok()?.unwrap_or(spot.screen.scale);
+        Some(light_shape(&shape, &spot, dpr))
+    };
+    if let (Some(shape), Some(overlay)) = (get(), overlay_of(app)) {
+        overlay.set_light_shape(shape);
+    }
+}
+
+fn set_spot(
+    state: &NotchState,
+    w: &WebviewWindow,
+    screen: Option<Screen>,
+    origin: Option<(i32, i32)>,
+) {
+    // Before the lock: the handle comes from the main thread, which may be
+    // waiting for this very lock in `send_shape` (the app stood still for good).
+    let handle = win::handle(w);
+    if let (Some(screen), Some(window), Ok(mut s)) = (screen, origin, state.spot.lock()) {
+        *s = Some(Spot {
+            screen,
+            window,
+            handle,
+        });
+    }
+}
+
+fn light_shape(shape: &Shape, spot: &Spot, dpr: f64) -> overlay::LightShape {
+    let s = &spot.screen;
+    let x = (spot.window.0 - s.x) as f64 / dpr + shape.x;
+    let y = (spot.window.1 - s.y) as f64 / dpr + shape.y;
+    overlay::LightShape {
+        area: (s.x, s.y, s.width, s.height),
+        monitor: s.origin,
+        rect: [x as f32, y as f32, shape.w as f32, shape.h as f32],
+        radius: shape.r.clamp(0.0, shape.h / 2.0) as f32,
+        island: shape.island,
+        scale: dpr as f32,
+        above: spot.handle,
     }
 }
 
@@ -165,18 +332,22 @@ pub fn apply(app: &AppHandle, s: &crate::settings::Settings) {
         w.shape.clone_from(&s.notch_shape);
         w.buddy.clone_from(&s.notch_buddy);
         w.open_on.clone_from(&s.notch_open_on);
+        w.light_style.clone_from(&s.notch_light);
+        w.finish.clone_from(&s.notch_finish);
+        w.sound.clone_from(&s.notch_sound);
     }
     state.wake.notify_all();
 }
 
 /// The planner has an alert to show (its kind), or none.
-pub fn set_alerting(app: &AppHandle, kind: Option<&str>) {
+pub fn set_alerting(app: &AppHandle, kind: Option<&str>, bell: Option<crate::notch_light::Bell>) {
     let Some(state) = app.try_state::<NotchState>() else {
         return;
     };
     if let Ok(mut w) = state.wanted.lock() {
         w.alerting = kind.is_some();
         w.alarm = kind == Some("alarm");
+        w.bell = bell;
     }
     state.wake.notify_all();
 }
@@ -190,6 +361,25 @@ pub fn set_agent_ask(app: &AppHandle, on: bool) {
         w.agent_ask = on;
     }
     state.wake.notify_all();
+}
+
+/// What the agents are up to, for the light (see `notch_light`).
+pub fn set_agent_light(app: &AppHandle, tone: Option<overlay::LightTone>) {
+    if let Some(state) = app.try_state::<NotchState>()
+        && let Ok(mut w) = state.wanted.lock()
+    {
+        w.light = tone;
+    }
+}
+
+/// An agent finished a turn of work.
+pub fn agent_finished(app: &AppHandle) {
+    if let Some(state) = app.try_state::<NotchState>()
+        && let Ok(mut w) = state.wanted.lock()
+        && w.enabled
+    {
+        w.finished = true;
+    }
 }
 
 /// What the notch shows now.
@@ -228,6 +418,42 @@ pub fn notch_keyboard(on: bool, take: Option<bool>, app: AppHandle) {
 pub fn notch_sound(alarm: bool) {
     tracing::info!("notch: Windows sound (the page can't play its own yet)");
     win::sound(alarm);
+}
+
+/// The biggest sound the page may hand over (about 5 s, one channel).
+const MAX_WAV: usize = 480_000;
+
+/// Plays one of our own sounds, drawn up by the page as a WAV. A page that
+/// hasn't been clicked since the start may not make sound itself, and a
+/// reminder the morning after must still sound like itself.
+#[tauri::command]
+pub fn notch_play(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let tauri::ipc::InvokeBody::Raw(wav) = request.body() else {
+        return Err("no sound".into());
+    };
+    if !is_wav(wav) {
+        return Err("not a sound".into());
+    }
+    win::play(wav.clone());
+    Ok(())
+}
+
+/// A plain WAV whose own sizes fit (Windows reads it by them).
+fn is_wav(b: &[u8]) -> bool {
+    let size = |at: usize| {
+        b.get(at..at + 4)
+            .and_then(|v| v.try_into().ok())
+            .map(u32::from_le_bytes)
+            .unwrap_or(u32::MAX) as usize
+    };
+    b.len() > 44
+        && b.len() <= MAX_WAV
+        && b.starts_with(b"RIFF")
+        && &b[8..16] == b"WAVEfmt "
+        && &b[36..40] == b"data"
+        && size(4) == b.len() - 8
+        && size(16) == 16
+        && size(40) == b.len() - 44
 }
 
 /// Our pages share one WebView2 audio session, and Windows keeps one volume
@@ -328,7 +554,14 @@ pub fn toggle(app: &AppHandle) {
 }
 
 #[tauri::command]
-pub fn notch_rect(rects: Vec<Rect>, dpr: Option<f64>, state: tauri::State<'_, NotchState>) {
+pub fn notch_rect(
+    rects: Vec<Rect>,
+    dpr: Option<f64>,
+    shape: Option<Shape>,
+    glass: Option<GlassAsk>,
+    app: AppHandle,
+    state: tauri::State<'_, NotchState>,
+) {
     if let Ok(mut r) = state.rects.lock() {
         *r = rects;
     }
@@ -337,6 +570,26 @@ pub fn notch_rect(rects: Vec<Rect>, dpr: Option<f64>, state: tauri::State<'_, No
     {
         *s = Some(d);
     }
+    if let Some(shape) = shape.filter(|s| s.w > 0.0 && s.h > 0.0) {
+        if let Ok(mut s) = state.shape.lock() {
+            *s = Some(shape);
+        }
+        // Follows the spring, but only while there is light to move.
+        if state.lit() {
+            send_shape(&app, &state);
+        }
+    }
+    #[cfg(windows)]
+    glass::put(&app, &state, glass);
+    #[cfg(not(windows))]
+    let _ = glass;
+}
+
+/// Where the cursor is, in the page's px. While the notch is closed clicks pass
+/// through it, so the page sees no pointer of its own.
+#[tauri::command]
+pub fn notch_cursor(state: tauri::State<'_, NotchState>) -> Option<(f64, f64)> {
+    state.cursor.lock().ok().and_then(|c| *c)
 }
 
 /// The page is closed with nothing to click (true), or not (false).
@@ -378,6 +631,8 @@ struct Screen {
     /// Below a taskbar that sits at the top.
     y: i32,
     width: u32,
+    /// Down to the monitor's bottom.
+    height: u32,
     scale: f64,
     /// The monitor's own top-left, to match "full screen on this screen".
     origin: (i32, i32),
@@ -387,10 +642,12 @@ fn screen(app: &AppHandle) -> Option<Screen> {
     let m = app.primary_monitor().ok().flatten()?;
     let (p, s, work) = (*m.position(), *m.size(), m.work_area().position);
     let inset = work.y - p.y;
+    let inset = if (0..200).contains(&inset) { inset } else { 0 };
     Some(Screen {
         x: p.x,
-        y: p.y + if (0..200).contains(&inset) { inset } else { 0 },
+        y: p.y + inset,
         width: s.width,
+        height: s.height.saturating_sub(inset as u32),
         scale: m.scale_factor(),
         origin: (p.x, p.y),
     })
@@ -464,6 +721,9 @@ fn show(w: &WebviewWindow) {
     let _ = w.run_on_main_thread(move || {
         win::make_overlay(&w2);
         let _ = crate::taskbar::show_on_top(&w2);
+        // The glow stays behind it.
+        let hwnd = Some(win::handle(&w2)).filter(|h| *h != 0);
+        overlay::keep_below(overlay::Front::Notch, hwnd);
     });
 }
 
@@ -483,6 +743,7 @@ fn run(app: AppHandle) {
             };
             if !wanted.enabled {
                 if let Some(w) = app.get_webview_window(NOTCH) {
+                    overlay::keep_below(overlay::Front::Notch, None);
                     let _ = w.destroy();
                 }
                 while !wanted.enabled {
@@ -510,6 +771,7 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
     // Where the window is, kept here: asking the window costs a trip to the
     // main thread on every tick.
     let mut origin = scr.as_ref().map(|s| place(&w, s));
+    set_spot(state, &w, scr, origin);
     let mut last_screen = Instant::now();
     let mut shown = false;
     let mut ignoring = true;
@@ -524,17 +786,29 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
     let mut press_moved = false;
     let mut dragging = false;
     let mut was_any = false;
+    let mut lights = crate::notch_light::Lights::default();
+    // Whatever ends this, the light ends with it.
+    let _dark = Dark(app);
     loop {
-        let (enabled, hidden, scene_behind, shape, buddy, open_on, alarm) =
+        let (enabled, hidden, scene_behind, shape, buddy, open_on, finish, sound, alarm, light) =
             match state.wanted.lock() {
-                Ok(w) => (
+                Ok(mut w) => (
                     w.enabled,
                     w.hidden && !(w.alerting || w.agent_ask),
                     w.scene_behind && !(w.alerting || w.agent_ask),
                     w.shape.clone(),
                     w.buddy.clone(),
                     w.open_on.clone(),
+                    w.finish.clone(),
+                    w.sound.clone(),
                     w.alarm,
+                    (
+                        w.light,
+                        std::mem::take(&mut w.finished),
+                        w.bell,
+                        w.light_style == "wave",
+                        w.light_style != "off",
+                    ),
                 ),
                 Err(_) => return Ok(()),
             };
@@ -544,16 +818,22 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
         let now = Instant::now();
         if last_watch.is_none_or(|t| now - t >= WATCH_EVERY) {
             last_watch = Some(now);
+            #[cfg(windows)]
+            glass::rest(state);
             if now - last_screen >= SCREEN_EVERY {
                 last_screen = now;
                 let s = screen(app);
                 if s.is_some() && s != scr {
                     scr = s;
                     origin = scr.as_ref().map(|s| place(&w, s));
+                    set_spot(state, &w, scr, origin);
+                    if state.lit() {
+                        send_shape(app, state);
+                    }
                 }
             }
             let monitor = scr.map(|s| s.origin);
-            fullscreen = monitor.is_some() && overlay::fullscreen_screen() == monitor;
+            fullscreen = monitor.is_some_and(overlay::screen_covered);
             small = monitor.is_some_and(win::maximized_in_front);
         }
 
@@ -575,6 +855,9 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
         } else {
             None
         };
+        if let Ok(mut c) = state.cursor.lock() {
+            *c = cursor;
+        }
         let rects = state.rects.lock().map(|r| r.clone()).unwrap_or_default();
         let on = |x: f64, y: f64, m: f64| rects.iter().any(|r| r.contains(x, y, m));
 
@@ -635,6 +918,8 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
             shape,
             buddy,
             open_on: open_on.clone(),
+            finish,
+            sound,
         };
         let changed = state
             .view
@@ -666,6 +951,19 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
                     let _ = w.emit("notch-hover", false);
                 }
             }
+        }
+        let (tone, finished, bell, waves, lights_on) = light;
+        let seen = shown && !hidden && away.is_none() && !crate::game_mode::is_active();
+        SEEN.store(seen, std::sync::atomic::Ordering::Relaxed);
+        if let Some(cue) = lights.step(tone, finished, bell, lights_on && seen, waves, now)
+            && let Some(overlay) = overlay_of(app)
+        {
+            LIT.store(cue.is_some(), std::sync::atomic::Ordering::Relaxed);
+            if cue.is_some() {
+                set_spot(state, &w, scr, origin);
+                send_shape(app, state);
+            }
+            overlay.light(cue);
         }
         if !shown {
             std::thread::sleep(AWAY_EVERY);
@@ -714,11 +1012,157 @@ fn session(app: &AppHandle, state: &NotchState) -> tauri::Result<()> {
     }
 }
 
+/// Puts the light out when the notch goes.
+struct Dark<'a>(&'a AppHandle);
+
+impl Drop for Dark<'_> {
+    fn drop(&mut self) {
+        SEEN.store(false, std::sync::atomic::Ordering::Relaxed);
+        #[cfg(windows)]
+        if let Some(state) = self.0.try_state::<NotchState>() {
+            glass::gone(&state);
+        }
+        if LIT.swap(false, std::sync::atomic::Ordering::Relaxed)
+            && let Some(overlay) = overlay_of(self.0)
+        {
+            overlay.light(None);
+        }
+    }
+}
+
 /// Whether the window takes the mouse: the cursor is on a shape (`on_shape`),
 /// unless the notch is closed with nothing to click and opens on a pause
 /// (then clicks pass through), except for a file being carried or a slider held.
 fn takes_mouse(on_shape: bool, idle: bool, open_on: &str, carrying: bool, grabbed: bool) -> bool {
     on_shape && (open_on == "click" || !idle || carrying || grabbed)
+}
+
+/// Liquid glass under the open notch (`native_ui::glass`).
+///
+/// ```text
+///  page opens ─► notch_rect(glass: where, turn) ─► glass drawn there, unseen:
+///                                                  the notch is still black
+///  "notch-glass" turn ─► the page fades its black out
+///  page closes ─► black again, no glass, the screen isn't read any more;
+///                 what it needed is given back 20 s later
+/// ```
+/// No glass in a game or over a full-screen app, or if this Windows can't: the
+/// page never hears "notch-glass" and simply stays black.
+#[cfg(windows)]
+mod glass {
+    use super::*;
+    use native_ui::glass::{Glass, GlassLook, Part};
+    use std::sync::Arc;
+
+    /// Kept this long after the notch closed: opening it again is quicker.
+    const KEEP: Duration = Duration::from_secs(20);
+    const LOOK: GlassLook = GlassLook {
+        radius: 28.0,
+        bend: 34.0,
+        band: 24.0,
+        blur: 5.0,
+        saturation: 1.25,
+    };
+
+    #[derive(Default)]
+    pub struct Under {
+        /// The window it's under, and the glass.
+        pane: Option<(isize, Glass)>,
+        closed: Option<Instant>,
+        failed: bool,
+    }
+
+    fn busy() -> bool {
+        crate::game_mode::is_active() || overlay::fullscreen_screen().is_some()
+    }
+
+    /// The page's px in the window's physical ones.
+    pub(super) fn part(ask: &GlassAsk, dpr: f64, island: bool) -> Part {
+        let px = |v: f64| (v * dpr).round() as i32;
+        let (l, t) = (px(ask.x), px(ask.y));
+        Part {
+            rect: [l, t, px(ask.x + ask.w) - l, px(ask.y + ask.h) - t],
+            radius: ask.r.clamp(0.0, 60.0) as f32,
+            flat_top: !island,
+            scale: dpr as f32,
+            turn: ask.turn,
+        }
+    }
+
+    pub fn put(app: &AppHandle, state: &NotchState, ask: Option<GlassAsk>) {
+        let Ok(mut under) = state.glass.lock() else {
+            return;
+        };
+        let Some(ask) = ask.filter(|_| !under.failed) else {
+            if let Some((_, glass)) = &under.pane
+                && under.closed.is_none()
+            {
+                glass.cover(None);
+                under.closed = Some(Instant::now());
+            }
+            return;
+        };
+        let Some(w) = app.get_webview_window(NOTCH) else {
+            return;
+        };
+        let hwnd = win::handle(&w);
+        if under.pane.as_ref().is_none_or(|(h, _)| *h != hwnd) {
+            if busy() {
+                return;
+            }
+            let (there, broke) = (app.clone(), app.clone());
+            under.pane = Glass::attach_part(
+                hwnd,
+                LOOK,
+                Arc::new(busy),
+                move |turn| {
+                    let _ = there.emit_to(NOTCH, "notch-glass", turn);
+                },
+                move |why| {
+                    tracing::warn!("notch glass: {why}; it stays black");
+                    if let Some(s) = broke.try_state::<NotchState>()
+                        && let Ok(mut under) = s.glass.lock()
+                    {
+                        under.failed = true;
+                        under.pane = None;
+                    }
+                    let _ = broke.emit_to(NOTCH, "notch-glass", ());
+                },
+            )
+            .map(|g| (hwnd, g));
+        }
+        // Opened during a game (an alarm): black.
+        if under.closed.is_some() && busy() {
+            return;
+        }
+        let (Some(dpr), Some(shape)) = (
+            state.dpr.lock().ok().and_then(|d| *d),
+            state.shape.lock().ok().and_then(|s| *s),
+        ) else {
+            return;
+        };
+        if let Some((_, glass)) = &under.pane {
+            glass.cover(Some(part(&ask, dpr, shape.island)));
+            under.closed = None;
+        }
+    }
+
+    /// Gives everything back once the notch has been closed a while.
+    pub fn rest(state: &NotchState) {
+        if let Ok(mut under) = state.glass.lock()
+            && under.closed.is_some_and(|t| t.elapsed() > KEEP)
+        {
+            under.pane = None;
+            under.closed = None;
+        }
+    }
+
+    pub fn gone(state: &NotchState) {
+        if let Ok(mut under) = state.glass.lock() {
+            under.pane = None;
+            under.closed = None;
+        }
+    }
 }
 
 #[cfg(windows)]
@@ -740,6 +1184,10 @@ pub(crate) mod win {
 
     fn hwnd(w: &WebviewWindow) -> Option<HWND> {
         w.hwnd().ok().filter(|h| !h.is_invalid())
+    }
+
+    pub fn handle(w: &WebviewWindow) -> isize {
+        hwnd(w).map_or(0, |h| h.0 as isize)
     }
 
     /// Never takes focus (a click on ⏯ leaves the game or editor in front),
@@ -889,7 +1337,26 @@ pub(crate) mod win {
         }
     }
 
-    /// Stops a sound `sound` started.
+    /// Plays a WAV from memory, without waiting. Windows reads it while it
+    /// plays, so it stays here until the next one has taken over.
+    pub fn play(wav: Vec<u8>) {
+        use windows::Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT};
+        use windows::core::PCWSTR;
+        static NOW: std::sync::Mutex<Vec<u8>> = std::sync::Mutex::new(Vec::new());
+        let mut now = NOW.lock().unwrap_or_else(|e| e.into_inner());
+        let new = PCWSTR(wav.as_ptr().cast());
+        // SAFETY: `is_wav` checked it, and `wav` (whose buffer doesn't move)
+        // is kept until another sound replaced it: starting one, or stopping
+        // them all if it can't start, ends Windows' use of the old buffer.
+        unsafe {
+            if !PlaySoundW(new, None, SND_MEMORY | SND_ASYNC | SND_NODEFAULT).as_bool() {
+                sound_off();
+            }
+        }
+        *now = wav;
+    }
+
+    /// Stops a sound `sound` or `play` started.
     pub fn sound_off() {
         use windows::Win32::Media::Audio::{PlaySoundW, SND_PURGE};
         // SAFETY: no name means "stop what this process is playing".
@@ -903,6 +1370,9 @@ pub(crate) mod win {
 pub(crate) mod win {
     use tauri::WebviewWindow;
     pub type Front = (isize, [i32; 4]);
+    pub fn handle(_w: &WebviewWindow) -> isize {
+        0
+    }
     pub fn make_overlay(_w: &WebviewWindow) {}
     pub fn overlay_style(_w: &WebviewWindow, _keys: bool) {}
     pub fn set_awake(_w: &WebviewWindow, _awake: bool) {}
@@ -922,6 +1392,7 @@ pub(crate) mod win {
         false
     }
     pub fn sound(_alarm: bool) {}
+    pub fn play(_wav: Vec<u8>) {}
     pub fn sound_off() {}
     pub fn front() -> isize {
         0
@@ -937,6 +1408,24 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_whole_wavs_are_played() {
+        let mut wav = Vec::new();
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&40u32.to_le_bytes());
+        wav.extend_from_slice(b"WAVEfmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&[0; 16]);
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&4u32.to_le_bytes());
+        wav.extend_from_slice(&[0; 4]);
+        assert!(is_wav(&wav));
+        assert!(!is_wav(&wav[..47]) && !is_wav(&[]) && !is_wav(b"RIFF"));
+        let mut lies = wav.clone();
+        lies[40..44].copy_from_slice(&9_999u32.to_le_bytes());
+        assert!(!is_wav(&lies));
+    }
+
+    #[test]
     fn a_closed_notch_lets_clicks_through_unless_it_opens_on_a_click() {
         // Closed and idle, opens on a pause: clicks pass through.
         assert!(!takes_mouse(true, true, "pause", false, false));
@@ -949,6 +1438,27 @@ mod tests {
         assert!(takes_mouse(true, true, "pause", false, true));
         // Off the shape: never.
         assert!(!takes_mouse(false, false, "click", true, true));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_glass_lies_exactly_under_the_shape() {
+        let ask = GlassAsk {
+            x: 55.0,
+            y: 0.0,
+            w: 610.0,
+            h: 186.0,
+            r: 28.0,
+            turn: 3,
+        };
+        let p = glass::part(&ask, 1.25, false);
+        // Both sides rounded on their own: no gap and no overhang.
+        assert_eq!(p.rect, [69, 0, 831 - 69, 233]);
+        assert_eq!(
+            (p.radius, p.flat_top, p.scale, p.turn),
+            (28.0, true, 1.25, 3)
+        );
+        assert!(!glass::part(&ask, 1.0, true).flat_top);
     }
 
     #[test]
@@ -966,6 +1476,37 @@ mod tests {
         assert!(!r.contains(300.0, 60.0, HIT_MARGIN));
         // Nothing drawn yet: nothing takes the mouse.
         assert!(!Rect::default().contains(0.0, 0.0, HIT_MARGIN));
+    }
+
+    #[test]
+    fn the_light_sits_where_the_notch_is_drawn() {
+        // A 150% screen to the right of another, a taskbar on top (48 px).
+        let spot = Spot {
+            screen: Screen {
+                x: 1920,
+                y: 48,
+                width: 3840,
+                height: 2112,
+                scale: 1.5,
+                origin: (1920, 0),
+            },
+            window: (1920 + (3840 - 1080) / 2, 48),
+            handle: 7,
+        };
+        let shape = Shape {
+            x: 260.0,
+            y: 0.0,
+            w: 200.0,
+            h: 34.0,
+            r: 40.0,
+            island: false,
+        };
+        let l = light_shape(&shape, &spot, 1.5);
+        // Centred on the screen, in the page's px.
+        assert_eq!(l.rect, [1180.0, 0.0, 200.0, 34.0]);
+        assert_eq!(l.rect[0] + l.rect[2] / 2.0, 3840.0 / 1.5 / 2.0);
+        assert_eq!((l.area, l.monitor), ((1920, 48, 3840, 2112), (1920, 0)));
+        assert_eq!(l.radius, 17.0);
     }
 
     #[test]

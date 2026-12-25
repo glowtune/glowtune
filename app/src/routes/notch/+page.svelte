@@ -18,12 +18,19 @@
   import FocusPane from "./FocusPane.svelte";
   import AgentsPane from "./AgentsPane.svelte";
   import DropZone from "./DropZone.svelte";
+  import FilesPane from "./FilesPane.svelte";
+  import { shelf } from "./shelf.svelte";
+  import { ask } from "./ask.svelte";
   import Slider from "./Slider.svelte";
   import { agents, VERB, colorOf, toolName, type Session } from "./agents.svelte";
-  import { planner, clock, timeOf, chime, ding, type Todo } from "./planner.svelte";
+  import { planner, timeOf, chime, ding, timeUp, hush, type FocusForm, type Todo } from "./planner.svelte";
+  import Badge from "./Badge.svelte";
+  import { draft } from "./draft.svelte";
+  import { lookFor } from "./focusDraft.svelte";
+  import { BREAK_LOOK, MIN, colorFor, left, remain, share, span } from "./look";
   import type { GlowState } from "$lib/glow/engine";
 
-  type View = { hidden: boolean; away: string | null; small: boolean; shape: string; buddy?: string; openOn?: string };
+  type View = { hidden: boolean; away: string | null; small: boolean; shape: string; buddy?: string; openOn?: string; finish?: string; sound?: string };
 
   let view = $state<View>({ hidden: false, away: null, small: false, shape: "notch", buddy: "glow" });
   // Glow, a vinyl record with a face, or just the cover (Settings → Player).
@@ -35,12 +42,13 @@
   let notchEl: HTMLDivElement | undefined = $state();
   let wakeEl: HTMLDivElement | undefined = $state();
   let cvRest: HTMLCanvasElement | undefined = $state();
+  let ringEl: HTMLElement | undefined = $state();
   let cvTab: HTMLCanvasElement | undefined = $state();
   let menu = $state<{ x: number; y: number; flip: boolean } | null>(null);
   let menuEl: HTMLDivElement | undefined = $state();
   let cvAlert: HTMLCanvasElement | undefined = $state();
   let cvFocus: HTMLCanvasElement | undefined = $state();
-  type Tab = "music" | "todo" | "rem" | "focus" | "agents";
+  type Tab = "music" | "todo" | "rem" | "focus" | "agents" | "files";
   let tabName = $state<Tab>("music");
   /** A text box has the keyboard: stay open. */
   let typing = $state(false);
@@ -48,6 +56,11 @@
   let dropping = $state(false);
   /** Glow is out on the desktop: the notch keeps a small dot. */
   let deskOut = $state(false);
+  /** Something is held over the open notch. */
+  let over = $state(false);
+  /** What was just dropped (its cards pop in). */
+  let fresh = $state<string[]>([]);
+  let freshTimer: ReturnType<typeof setTimeout> | undefined;
   let dropRect = $state<{ x: number; y: number; w: number; h: number } | null>(null);
 
   const track = $derived(np.track);
@@ -71,28 +84,75 @@
       untrack(() => vol.read());
     }
   });
+  // A hotkey changed the volume: the closed notch shows it for a moment.
+  let volNote = $state<number | null>(null);
+  let volTimer: ReturnType<typeof setTimeout> | undefined;
+  // Kept while the view fades out.
+  let lastNote = $state(0);
+  $effect(() => {
+    if (volNote !== null) lastNote = volNote;
+  });
   const away = $derived(view.away !== null);
   const island = $derived(view.shape === "island");
   const alert = $derived(planner.alert);
   // An AI agent's permission request (only while no reminder is showing).
   const card = $derived(alert ? null : agents.card);
   const alerting = $derived(Boolean(alert) || Boolean(card));
+  /** The reminder (or focus) that's up: its icon and color. */
+  const rung = $derived(!alert ? null : alert.kind === "focus" ? planner.last : (planner.data.reminders.find((r) => r.id === alert.id) ?? {}));
   const focus = $derived(planner.data.focus);
+  /** A countdown and a focus stretch share one place: whichever ends first. */
+  const count = $derived.by(() => {
+    const c = planner.counting;
+    return c && focus && focus.endsMs <= c.atMs ? null : c;
+  });
   const showOpen = $derived(open && !alerting);
+  const volOn = $derived(volNote !== null && !open && !alerting);
+  const working = $derived(agents.working);
+  // While music plays, a focus timer and the agents at work sit in small
+  // pills beside the notch, so the song keeps the middle. Each first shows
+  // in the notch itself for a moment, then drops into its pill.
+  const INTRO = 4000;
+  /** Music is on (a short gap between songs doesn't count as off). */
+  let music = $state(false);
+  let intro = $state({ focus: false, agent: false });
+  $effect(() => {
+    const on = Boolean(track) && np.playing;
+    const id = setTimeout(() => (music = on), on ? 0 : 1500);
+    return () => clearTimeout(id);
+  });
+  /** `on` just began (not when the page has only just loaded): show it wide first. */
+  function introduce(which: "focus" | "agent", on: boolean) {
+    if (!on || !loaded) return;
+    intro[which] = true;
+    const id = setTimeout(() => (intro[which] = false), INTRO);
+    return () => {
+      clearTimeout(id);
+      intro[which] = false;
+    };
+  }
+  let loaded = false;
+  // An agent just finished: "project done, your turn" in the closed notch for a while.
+  let finished = $state<string | null>(null);
+  const hasTimer = $derived(Boolean(focus) || Boolean(count));
+  const hasWork = $derived(working.length > 0);
+  $effect(() => introduce("focus", hasTimer));
+  $effect(() => introduce("agent", hasWork));
+  // A countdown makes room for the agents too: it can run for hours.
+  const makeRoom = $derived(music || (Boolean(count) && (hasWork || Boolean(agents.waiting) || finished !== null)));
+  const timerPill = $derived(hasTimer && makeRoom && !intro.focus && !open && !alerting);
+  const agentPill = $derived(hasWork && music && !intro.agent && !open && !alerting);
   // The closed notch counts down while a focus stretch runs.
-  const focusing = $derived(Boolean(focus) && !open && !alerting && !peek);
+  const focusing = $derived(hasTimer && !timerPill && !open && !alerting && !peek);
   // ...or says what the agents are doing: one that needs you (in its own
   // terminal) first, then one that just finished, then those at work (taking
   // turns every 3 s when there are several).
   const resting = $derived(!focusing && !open && !alerting && !peek);
   const waiting = $derived(resting ? agents.waiting : null);
-  // An agent just finished: "project done, your turn" in the closed notch for a while.
-  let finished = $state<string | null>(null);
   let doneTimer: ReturnType<typeof setTimeout> | undefined;
   const doneNote = $derived(resting && !waiting ? finished : null);
-  const working = $derived(agents.working);
   let turn = $state(0);
-  const busy = $derived(resting && !waiting && doneNote === null && working.length ? working[turn % working.length] : null);
+  const busy = $derived(resting && !waiting && doneNote === null && !agentPill && working.length ? working[turn % working.length] : null);
   // One dot per agent while more than one is around (or one needs you).
   const dots = $derived(
     (busy || waiting || doneNote !== null) && (agents.list.length > 1 || waiting) ? agents.list.slice(0, 6) : [],
@@ -111,13 +171,96 @@
     const st = s.steps[0];
     return st ? `${VERB[st.verb] ?? st.verb.toLowerCase()} ${st.what}`.trim() : "working";
   };
+  // Open, the notch can be glass (Settings → Notch → When open). It grows in
+  // black; Rust puts the glass under it meanwhile and says when it's there
+  // ("notch-glass"), then the black melts away. Closing turns it black first.
+  const finish = $derived(view.finish === "melt" || view.finish === "liquid" ? view.finish : "black");
+  const glassy = $derived(finish !== "black" && (showOpen || alerting) && !dropping && !view.hidden && !away);
+  /** Black until the notch has about its full size, ms. */
+  const GROWS = 260;
+  let clear = $state(false);
+  /** Counts the openings, so a late "it's there" isn't taken for this one's. */
+  let showing = $state(0);
+  let grown = 0;
+  let clearTimer: ReturnType<typeof setTimeout> | undefined;
+  $effect(() => {
+    clearTimeout(clearTimer);
+    if (glassy) {
+      untrack(() => showing++);
+      grown = performance.now() + GROWS;
+    }
+    clear = false;
+  });
+  function onGlass(there: number | null) {
+    if (there === null) clear = false;
+    if (there !== showing || !glassy) return;
+    clearTimeout(clearTimer);
+    clearTimer = setTimeout(() => (clear = glassy), Math.max(0, grown - performance.now()));
+  }
+  /** Where the glass goes: never past the notch, which may still be growing or
+   *  already be on its way to a smaller size. */
+  function glassRect() {
+    if (!glassy || !notchEl) return null;
+    const b = notchEl.getBoundingClientRect();
+    let { width: w, height: h } = b;
+    for (const a of notchEl.getAnimations()) {
+      const to = (a.effect as KeyframeEffect | null)?.getKeyframes().at(-1);
+      if (to?.width) w = Math.min(w, parseFloat(String(to.width)));
+      if (to?.height) h = Math.min(h, parseFloat(String(to.height)));
+    }
+    const r = parseFloat(getComputedStyle(notchEl).borderBottomLeftRadius) || 0;
+    return { x: b.left + (b.width - w) / 2, y: Math.max(0, b.top), w, h, r, turn: showing };
+  }
   // The question card: which question, and what's picked so far.
   let qi = $state(0);
   let picks = $state<(string | string[])[]>([]);
   const q = $derived(card?.questions[qi] ?? null);
   // Smaller over a maximized window, until it's hovered or peeking.
-  const small = $derived(view.small && !open && !peek && !alerting && !focusing && !busy && !waiting && doneNote === null);
+  const small = $derived(view.small && !open && !peek && !volOn && !alerting && !focusing && !busy && !waiting && doneNote === null);
   const openCount = $derived(planner.open.length);
+
+  // The pills: how big, and how far their centres sit from the notch's.
+  const wideRest = $derived(!volOn && (peek || Boolean(busy) || Boolean(waiting) || doneNote !== null));
+  const pillSize = $derived(small ? 26 : 34);
+  const pillOff = $derived((wideRest ? 390 : focusing || volOn ? 330 : small ? 120 : 200) / 2 + (small ? 21 : 27));
+  // Drawn only while one is out, or on its way back in. They start under the
+  // notch (`pillsOut` a moment later) so there is something to split off from.
+  let pillsOn = $state(false);
+  let pillsOut = $state(false);
+  $effect(() => {
+    const any = timerPill || agentPill;
+    if (any) pillsOn = true;
+    const id = any ? setTimeout(() => (pillsOut = true), 50) : setTimeout(() => (pillsOn = pillsOut = false), 800);
+    return () => clearTimeout(id);
+  });
+  const timerX = $derived(timerPill && pillsOut ? -pillOff : 0);
+  const agentX = $derived(agentPill && pillsOut ? pillOff : 0);
+  /** How much of the focus stretch (or break) is left, 1 → 0. */
+  const focusLeft = $derived(focus ? Math.min(1, Math.max(0, (focus.endsMs - now) / focus.totalMs)) : 0);
+  /** The countdown or focus stretch the closed notch shows. */
+  const timer = $derived.by(() => {
+    if (count) return { look: count, name: count.text, part: share(count, now), time: left(remain(count, now)) };
+    if (!focus) return null;
+    const rest = focus.phase === "break";
+    return { look: rest ? BREAK_LOOK : planner.last, name: rest ? "Break" : focus.task || "Focus", part: focusLeft, time: left(focus.endsMs - now) };
+  });
+  /** The tab to go back to after a pill opened its own (null: none did). */
+  let ownTab: Tab | null = null;
+  function openFrom(pill: Tab | null) {
+    if (pill) {
+      ownTab ??= tabName;
+      tabName = pill;
+    } else if (ownTab) {
+      tabName = ownTab;
+      ownTab = null;
+    }
+  }
+  /** The pill at window x, if any: opening the notch from it shows its tab. */
+  function pillAt(x: number): Tab | null {
+    const d = x - innerWidth / 2;
+    if (Math.abs(Math.abs(d) - pillOff) > pillSize / 2 + 4) return null;
+    return d < 0 ? (timerPill ? (count ? "rem" : "focus") : null) : agentPill ? "agents" : null;
+  }
 
   let openTimer: ReturnType<typeof setTimeout> | undefined;
   let closeTimer: ReturnType<typeof setTimeout> | undefined;
@@ -139,8 +282,11 @@
       // "Open on a click": resting on it does nothing (see onpointerdowncapture).
       if (view.openOn === "click") return;
       // Open on a pause: moving across it, or to click something behind it, doesn't.
-      openTimer = setTimeout(() => {
+      openTimer = setTimeout(async () => {
+        // On a pill: its own tab. (The page gets no pointer events yet.)
+        const at = timerPill || agentPill ? await invoke<[number, number] | null>("notch_cursor").catch(() => null) : null;
         if (hovering) {
+          if (!open) openFrom(at && pillAt(at[0]));
           open = true;
           peek = false;
         }
@@ -148,10 +294,48 @@
     } else {
       closeTimer = setTimeout(() => {
         // Typing or a menu open: stay until that's done.
-        if (typing || menu) return;
+        if (typing || menu || asking || filing) return;
         open = false;
       }, 380);
     }
+  }
+
+  /** Windows' file window is open, for a reminder's own picture. */
+  let filing = $state(false);
+  function onfile(on: boolean) {
+    filing = on;
+    // Back from it, the cursor may be far off: time to come back.
+    clearTimeout(closeTimer);
+    if (!on)
+      closeTimer = setTimeout(() => {
+        if (!hovering && !typing && !menu && !asking) open = false;
+      }, 6000);
+  }
+
+  // A question about kept things keeps the notch open, so more can be fetched
+  // and dropped in. (Done, Escape or an answer carried on elsewhere ends that.)
+  const asking = $derived(ask.on && tabName === "files");
+  let wasAsking = false;
+  $effect(() => {
+    if (wasAsking && !asking) untrack(() => !hovering && hover(false));
+    wasAsking = asking;
+  });
+  /** Dropped and kept: the Files tab shows it. */
+  function onkept(paths: string[]) {
+    over = false;
+    tabName = "files";
+    ownTab = null;
+    ask.join(paths);
+    fresh = paths;
+    clearTimeout(freshTimer);
+    freshTimer = setTimeout(() => (fresh = []), 900);
+    open = true;
+    peek = false;
+    // The cursor may be elsewhere (dropped on desktop Glow): then not for long.
+    clearTimeout(closeTimer);
+    closeTimer = setTimeout(() => {
+      if (!hovering && !typing && !menu && !asking) open = false;
+    }, 4500);
   }
 
   function close() {
@@ -161,7 +345,7 @@
   }
 
   // Text boxes: the window takes the keyboard only while one is in use.
-  const TYPED = "input, select, textarea";
+  const TYPED = "input:not([type=file]), select, textarea, [data-keys]";
   function keyboard(on: boolean) {
     typing = on;
     ready = on;
@@ -183,6 +367,10 @@
       setTimeout(() => el.focus(), 30);
     }
   }
+  // The reminder form went (saved, cancelled) with what had the keyboard in it.
+  $effect(() => {
+    if (!draft.on) untrack(onFocusOut);
+  });
   function onFocusOut() {
     setTimeout(() => {
       if (typing && !document.activeElement?.matches(TYPED)) keyboard(false);
@@ -191,6 +379,7 @@
   function onKey(e: KeyboardEvent) {
     if (e.key !== "Escape") return;
     if (menu) menu = null;
+    else if (asking) ask.close();
     else close();
   }
 
@@ -225,22 +414,18 @@
     songKey = key;
   });
 
-  // A new alert chimes; an alarm keeps ringing (for a minute) until answered.
+  // A reminder's time or the focus break is up: our sound, once, or for "Ring until I answer"
+  // again and again (10 min at most). Answered, it fades. The light is Rust's.
   let alertKey = "";
-  let ring: ReturnType<typeof setInterval> | undefined;
   $effect(() => {
     const a = away ? null : alert;
     const key = a ? `${a.kind}:${a.id}:${a.atMs}` : "";
     if (key === alertKey) return;
     alertKey = key;
-    clearInterval(ring);
+    hush();
     if (!a) return;
     menu = null;
-    chime(a.kind === "alarm");
-    if (a.kind === "alarm") {
-      const until = Date.now() + 60_000;
-      ring = setInterval(() => (Date.now() > until ? clearInterval(ring) : chime(true)), 2500);
-    }
+    timeUp(untrack(() => view.sound), a.kind === "alarm");
   });
 
   // An agent's card: chime once, and tell Rust it's on screen (only then
@@ -256,7 +441,7 @@
     agents.ack(c.id);
     qi = 0;
     picks = [];
-    chime(false);
+    chime();
   });
   /** A choice on the question card: one label answers it, a multi toggles. */
   function pick(label: string) {
@@ -285,24 +470,26 @@
     if (loop) for (const v of [rest, tab, alertV]) v?.cheer(d === "deny" ? "confused" : "happy", loop.now, 1.6);
   }
 
-  // A focus stretch turning into its break: Glow stretches.
+  // A focus stretch turning into its break: Glow stretches, and our sound
+  // plays once (unless you pressed for the break, or an alert has its own).
   let lastPhase = "";
   $effect(() => {
     const ph = focus?.phase ?? "";
     if (ph === "break" && lastPhase === "focus") for (const v of [rest, tab, focusV]) if (v && !v.playing) v.ch.behave("stretch");
+    if (ph === "break" && lastPhase === "focus" && !focus?.byHand && !untrack(() => away || alert)) timeUp(untrack(() => view.sound));
     lastPhase = ph;
   });
 
-  function startFocus(minutes: number, breakMin: number, task: string, todoId: number | null, quiet: boolean) {
+  function startFocus(f: FocusForm) {
     // Rust starts the music (and silences Windows) once focus is on.
-    planner.startFocus(minutes, breakMin, task, todoId, quiet).catch(() => {});
+    planner.startFocus(f).catch(() => {});
     if (loop) for (const v of [rest, tab, focusV]) v?.cheer("happy", loop.now, 1.6);
     tabName = "focus";
   }
   /** Starts focus with last time's choices. */
   function quickFocus(task = "", todoId: number | null = null) {
     const l = planner.last;
-    startFocus(l.minutes, l.breakMin, task, todoId, l.quiet);
+    startFocus({ ...l, ...lookFor(task, l), task, todoId });
   }
   function focusTodo(t: Todo) {
     quickFocus(t.text, t.id);
@@ -314,7 +501,7 @@
   const alertTitle = $derived.by(() => {
     if (!alert) return "";
     if (alert.kind === "focus") return `${alert.minutes} min done`;
-    return timeOf(alert.atMs);
+    return alert.totalMs ? span(Math.round(alert.totalMs / MIN)) : timeOf(alert.atMs);
   });
 
   // Tell Rust where the shape is, so only it takes the mouse.
@@ -333,15 +520,30 @@
     }
     if (dropRect) rects.push(dropRect);
     else if (r.w > 0) rects.push(r);
+    // The pills where they end up, not where they are on the way.
+    if (!dropRect && !view.hidden && !away)
+      for (const [on, side] of [[timerPill, -1], [agentPill, 1]] as const)
+        if (on) rects.push({ x: innerWidth / 2 + side * pillOff - pillSize / 2, y: island ? (small ? 6 : 10) : 0, w: pillSize, h: pillSize });
     if (menu && menuEl) {
       const b = menuEl.getBoundingClientRect();
       const x = menu.flip ? b.left - SUB_W : b.left;
       rects.push({ x, y: b.top, w: b.width + SUB_W, h: Math.min(innerHeight - b.top, b.height + 200) });
     }
-    const key = rects.map((q) => [q.x, q.y, q.w, q.h].map((v) => Math.round(v)).join(",")).join(";");
-    if (key === sent) return;
-    sent = key;
-    invoke("notch_rect", { rects, dpr: devicePixelRatio }).catch(() => {});
+    // The outline itself, for the light around it.
+    let shape = null;
+    if (!view.hidden && !away && notchEl) {
+      const b = notchEl.getBoundingClientRect();
+      const r = parseFloat(getComputedStyle(notchEl).borderBottomLeftRadius) || 0;
+      shape = { x: b.left, y: b.top, w: b.width, h: b.height, r, island };
+    }
+    const key =
+      rects.map((q) => [q.x, q.y, q.w, q.h].map((v) => Math.round(v)).join(",")).join(";") +
+      (shape ? `|${[shape.x, shape.y, shape.w, shape.h, shape.r].map((v) => Math.round(v * 2)).join(",")},${island}` : "");
+    const glass = glassRect();
+    const all = key + (glass ? `|${[glass.x, glass.y, glass.w, glass.h, glass.r].map((v) => Math.round(v * 2)).join(",")},${glass.turn}` : "");
+    if (all === sent) return;
+    sent = all;
+    invoke("notch_rect", { rects, dpr: devicePixelRatio, shape, glass }).catch(() => {});
   }
 
   // Closed with nothing to click: Rust lets clicks through to what's behind.
@@ -351,7 +553,7 @@
   });
 
   $effect(() => {
-    void [view.hidden, view.away, view.shape, open, peek, small, track, menu, menuEl, alerting, card, q, focusing, busy, doneNote, waiting, dropRect];
+    void [view.hidden, view.away, view.shape, open, peek, small, track, menu, menuEl, alerting, card, q, focusing, busy, doneNote, waiting, dropRect, timerPill, agentPill, pillOff, pillSize, volOn, glassy, showing, tabName, draft.on, focus];
     tick().then(sendRect);
   });
 
@@ -378,10 +580,13 @@
     const views = [rest, tab, alertV, focusV];
     loop = new GlowLoop(views, {
       plan: (t) => {
+        // The ring turns in the same frames as Glow: on its own it would have
+        // the screen drawn again at the monitor's full rate (240 a second).
+        if (ringEl) ringEl.style.rotate = `${((t / 0.9) % 1) * 360}deg`;
         if (rest) rest.R = small ? 6.6 : 8.6;
         rest!.moons = moons;
         tab!.moons = moons;
-        const base: GlowState = np.playing && track ? "dance" : focus ? "idle" : anyWorking ? "think" : "sleep";
+        const base: GlowState = ask.busy ? "think" : np.playing && track ? "dance" : focus ? "idle" : anyWorking ? "think" : "sleep";
         for (const v of [rest!, tab!, focusV!]) {
           v.phones = Boolean(focus);
           v.pose(base, t);
@@ -392,10 +597,10 @@
         v === tab
           ? showOpen
           : v === alertV
-            ? alerting
+            ? alerting && !rung
             : v === focusV
               ? showOpen && tabName === "focus"
-              : !showOpen && !alerting && !view.hidden && !away,
+              : !showOpen && !alerting && !focusing && !view.hidden && !away,
       lively: () => open || alerting,
       // Moons at work keep moving smoothly even with no music.
       lazy: () => (!np.playing && !anyWorking) || view.hidden || away,
@@ -466,7 +671,7 @@
       // with it if the cursor isn't on it.
       win.listen("notch-outside", () => {
         menu = null;
-        if (!hovering && !typing) open = false;
+        if (!hovering && !typing && !asking && !filing) open = false;
       }),
       win.listen<boolean>("desk-out", (e) => (deskOut = e.payload)),
       // Glow flew home into the notch.
@@ -483,6 +688,12 @@
           open = false;
           peek = false;
         }
+      }),
+      win.listen<number | null>("notch-glass", (e) => onGlass(e.payload)),
+      win.listen<number>("notch-volume", (e) => {
+        volNote = e.payload;
+        clearTimeout(volTimer);
+        volTimer = setTimeout(() => (volNote = null), 1700);
       }),
       // An agent finished its turn: a ding, and "project · done" for a while.
       win.listen<string>("agent-done", (e) => {
@@ -502,28 +713,38 @@
     notchEl?.addEventListener("transitionend", sendRect);
     const stopPlanner = planner.start();
     const stopAgents = agents.start();
+    const stopShelf = shelf.start();
+    const stopAsk = ask.start();
+    // What was already going on when the page loaded isn't news.
+    const settle = setTimeout(() => (loaded = true), 1500);
     const id = setInterval(() => {
-      if ((open && np.playing) || planner.data.focus) now = Date.now();
+      if ((open && (np.playing || tabName === "rem" || tabName === "focus")) || planner.data.focus || planner.counting) now = Date.now();
     }, 500);
     // Clicked away into another window: give the keyboard back.
     const blur = () => {
       if (!typing) return;
       keyboard(false);
-      if (!hovering) open = false;
+      if (!hovering && !asking && !filing) open = false;
     };
     addEventListener("blur", blur);
     return () => {
       stopGlow();
       stopPlanner();
       stopAgents();
+      stopShelf();
+      stopAsk();
       removeEventListener("blur", blur);
-      clearInterval(ring);
+      hush();
       ro.disconnect();
       clearInterval(id);
+      clearTimeout(settle);
       clearTimeout(openTimer);
       clearTimeout(closeTimer);
       clearTimeout(peekTimer);
       clearTimeout(doneTimer);
+      clearTimeout(volTimer);
+      clearTimeout(clearTimer);
+      clearTimeout(freshTimer);
       offs.forEach((o) => o.then((f) => f()));
     };
   });
@@ -588,6 +809,8 @@
   class:paused={!np.playing}
   class:dropping
   class:glowout={deskOut}
+  class:clear
+  data-finish={finish}
   data-buddy={buddy}
   style:--c1={palette[0]}
   style:--c2={palette[1] ?? palette[0]}
@@ -596,7 +819,9 @@
   onpointerdowncapture={(e) => {
     outside(e);
     onPointerDown(e);
-    if (view.openOn === "click" && !open && !view.hidden && notchEl?.contains(e.target as Node)) {
+    const pill = (e.target as HTMLElement).closest?.(".pill") && pillAt(e.clientX);
+    if (view.openOn === "click" && !open && !view.hidden && (pill || notchEl?.contains(e.target as Node))) {
+      openFrom(pill || null);
       open = true;
       peek = false;
     }
@@ -607,14 +832,52 @@
 >
   <div class="wake" bind:this={wakeEl} aria-hidden="true"></div>
 
+  {#if pillsOn}
+    <!-- Two drops that split off the notch: the black shapes are blurred and
+         sharpened together (the filter), so they pull apart like liquid. -->
+    <svg class="defs" aria-hidden="true">
+      <filter id="goo" x="-5%" y="-50%" width="110%" height="200%">
+        <feGaussianBlur in="SourceGraphic" stdDeviation="6" />
+        <feColorMatrix values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 26 -11" />
+      </filter>
+    </svg>
+    <div class="pills" class:small style:--p="{pillSize}px">
+      <div class="goo" aria-hidden="true">
+        <i class="drop" style:--x="{timerX}px"></i>
+        <i class="drop" style:--x="{agentX}px"></i>
+        <i class="stem" class:wide={wideRest} class:focusing={focusing || volOn} class:small></i>
+      </div>
+      <span class="pill timer" class:out={timerX !== 0} style:--x="{timerX}px" role="img" aria-label={timer ? `${timer.name}, ${timer.time} left` : "Focus"}>
+        {#if timer}<Badge r={timer.look} size={small ? 20 : 26} left={timer.part} />{/if}
+      </span>
+      <span class="pill agent" class:out={agentX !== 0} style:--x="{agentX}px" role="img" aria-label={working.length > 1 ? `${working.length} agents working` : "An agent is working"}>
+        {#if working.length > 1}
+          <b>{working.length}</b>
+        {:else}
+          <svg viewBox="0 0 24 24"><path d="M8 7l-5 5 5 5M16 7l5 5-5 5" /></svg>
+        {/if}
+      </span>
+    </div>
+  {/if}
+
   <div
     class="notch"
     class:open={showOpen}
     class:short={tabName === "music"}
+    class:tall={tabName === "rem" ? draft.on : tabName === "focus" && !focus}
+    class:low={tabName === "files"}
+    class:picked={tabName === "files" && ask.things.length > 0}
+    class:asking={asking && ask.things.length > 0}
+    class:answered={asking && ask.answer !== null}
+    class:reading={asking && ask.busy}
+    class:over={over && showOpen}
     class:alert={alerting}
+    class:rung
+    style:--k={rung ? colorFor(rung) : null}
     class:ask={Boolean(card)}
     class:qa={Boolean(q)}
     class:peek={peek && !open && !alerting}
+    class:volm={volOn}
     class:focusing
     class:busy={Boolean(busy) || Boolean(waiting) || doneNote !== null}
     class:need={Boolean(waiting)}
@@ -622,13 +885,15 @@
     class:empty={!track}
     bind:this={notchEl}
   >
+    <div class="skin" aria-hidden="true"></div>
     <div class="tint"></div>
 
-    <div class="view v-rest">
+    <div class="view v-rest" class:counting={focusing}>
+      {#if focusing && timer}<Badge r={timer.look} size={24} left={timer.part} />{/if}
       <span class="buddy"><canvas class="glowc" bind:this={cvRest}></canvas>{@render other()}</span>
       <span class="mid">
-        {#if focusing && focus}
-          {focus.phase === "break" ? "Break" : "Focus"} <em>· {focus.task || "just focus"}</em>
+        {#if focusing && timer}
+          {timer.name}
         {:else if waiting}
           {waiting.project || toolName(waiting.agent)} needs you <em>· {toolName(waiting.agent)}, in the terminal</em>
         {:else if doneNote !== null}
@@ -661,26 +926,40 @@
           {/each}
         </span>
       {:else if busy}
-        <span class="spin" aria-hidden="true"></span>
+        <span class="spin" class:own={buddy !== "glow"} bind:this={ringEl} aria-hidden="true"></span>
       {:else if doneNote !== null}
         <span class="okmark" aria-hidden="true">✓</span>
-      {:else if focusing && focus}
-        <span class="ftimer">{clock(focus.endsMs - now)}</span>
-        <span class="fbar"><i style:width="{Math.min(100, Math.max(0, (1 - (focus.endsMs - now) / focus.totalMs) * 100))}%"></i></span>
+      {:else if focusing && timer}
+        <span class="ctimer" style:--k={colorFor(timer.look)}>{timer.time}</span>
       {:else}
         <span class="bars" aria-hidden="true"><b></b><b></b><b></b><b></b></span>
       {/if}
     </div>
 
+    <div class="view v-vol" role="status" aria-hidden={!volOn}>
+      <svg viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M4 9v6h4l5 4V5L8 9z" />
+        {#if (volNote ?? lastNote) === 0}
+          <path class="w" d="M16 9l5 6M21 9l-5 6" />
+        {:else}
+          <path class="w" d="M16 9.5a4 4 0 0 1 0 5" />
+          {#if (volNote ?? lastNote) > 0.5}<path class="w" d="M18.5 7a8 8 0 0 1 0 10" />{/if}
+        {/if}
+      </svg>
+      <span class="vbar"><i style:width="{(volNote ?? lastNote) * 100}%"></i></span>
+      <span class="vnum">{Math.round((volNote ?? lastNote) * 100)}%</span>
+    </div>
+
     <div class="view v-open">
       <div class="head" role="tablist">
         <span class="buddy" title={buddy === "glow" ? "Glow" : undefined}><canvas class="glowc tap" bind:this={cvTab}></canvas>{@render other()}</span>
-        {#each [["music", "Music"], ["todo", "To-do"], ["rem", "Reminders"], ["focus", "Focus"], ["agents", "Agents"]] as [id, name]}
-          <button class="tab" role="tab" aria-selected={tabName === id} onclick={() => (tabName = id as Tab)}>
+        {#each [["music", "Music"], ["todo", "To-do"], ["rem", "Reminders"], ["focus", "Focus"], ["agents", "Agents"], ["files", "Files"]] as [id, name]}
+          <button class="tab" role="tab" aria-selected={tabName === id} onclick={() => ((tabName = id as Tab), (ownTab = null))}>
             {name}
             {#if id === "todo" && openCount}<span class="n">{openCount}</span>{/if}
-            {#if id === "focus" && focus}<span class="n">{clock(focus.endsMs - now)}</span>{/if}
+            {#if id === "focus" && focus}<span class="n">{left(focus.endsMs - now)}</span>{/if}
             {#if id === "agents" && agents.list.some((s) => s.state !== "done")}<span class="n">{agents.list.filter((s) => s.state !== "done").length}</span>{/if}
+            {#if id === "files" && shelf.files.length}<span class="n">{shelf.files.length}</span>{/if}
             {#if id === "agents" && agents.needsYou}<span class="dot" aria-label="needs you"></span>{/if}
           </button>
         {/each}
@@ -692,13 +971,16 @@
         <TodoPane onfocus={focusTodo} ondone={cheerAll} />
       </section>
       <section class="pane" class:on={tabName === "rem"}>
-        <RemindersPane />
+        <RemindersPane {now} {onfile} onkeys={() => keyboard(true)} />
       </section>
       <section class="pane" class:on={tabName === "focus"}>
         <FocusPane {now} {buddy} cover={track?.artUrl ?? ""} bind:cv={cvFocus} onstart={startFocus} />
       </section>
       <section class="pane" class:on={tabName === "agents"}>
         <AgentsPane />
+      </section>
+      <section class="pane" class:on={tabName === "files"}>
+        <FilesPane shown={showOpen && tabName === "files"} {fresh} onaway={close} />
       </section>
       <section class="pane" class:on={tabName === "music"}>
       {#if !track}
@@ -780,6 +1062,7 @@
     </div>
 
     <div class="view v-alert" class:v-ask={Boolean(card)}>
+      {#if rung}<Badge r={rung} size={56} />{/if}
       <span class="buddy big"><canvas class="glowc tap" bind:this={cvAlert}></canvas>{@render other()}</span>
       {#if card && q}
         <div class="atext">
@@ -812,7 +1095,7 @@
       {:else if alert}
         <div class="atext">
           <div class="k">
-            <b>{alert.kind === "focus" ? "Focus" : alert.kind === "alarm" ? "Alarm" : "Reminder"}</b> · {alertTitle}
+            <b>{alert.kind === "focus" ? "Focus" : alert.totalMs ? "Time's up" : alert.kind === "alarm" ? "Alarm" : "Reminder"}</b> · {alertTitle}
           </div>
           <h3>{alert.text || (alert.kind === "focus" ? "Nice work" : "")}</h3>
         </div>
@@ -831,7 +1114,11 @@
               <button class="main" onclick={() => planner.answer(alert!)}>Done</button>
             {/if}
           {:else}
-            <button onclick={() => planner.answer(alert!, 10)}>Snooze 10 min</button>
+            {#if alert.totalMs}
+              <button onclick={() => planner.answer(alert!, 5)}>5 more min</button>
+            {:else}
+              <button onclick={() => planner.answer(alert!, 10)}>Snooze 10 min</button>
+            {/if}
             <button
               class="main"
               onclick={() => {
@@ -857,6 +1144,9 @@
       dropRect = r;
       sendRect();
     }}
+    opened={showOpen}
+    {onkept}
+    onover={(on) => (over = on)}
   />
 </main>
 
@@ -908,7 +1198,65 @@
       border-radius 0.55s var(--spring),
       top 0.45s var(--ease),
       transform 0.4s var(--ease),
-      opacity 0.3s;
+      opacity 0.3s,
+      background-color 0.07s;
+  }
+  /* ---------- glass: the black melts away over what Rust drew under it ---------- */
+  main.clear {
+    --mute: rgba(244, 241, 251, 0.76);
+  }
+  .clear .notch {
+    background-color: transparent;
+    text-shadow: 0 1px 3px rgba(0, 0, 0, 0.45);
+    transition:
+      width 0.55s var(--spring),
+      height 0.55s var(--spring),
+      border-radius 0.55s var(--spring),
+      top 0.45s var(--ease),
+      transform 0.4s var(--ease),
+      opacity 0.3s,
+      background-color 0.45s ease-out;
+  }
+  .skin {
+    position: absolute;
+    inset: 0;
+    border-radius: inherit;
+    pointer-events: none;
+  }
+  [data-finish="melt"] .skin {
+    background: linear-gradient(#050507 0 26%, #050507e0 46%, #050507a6 74%, #05050780);
+  }
+  [data-finish="liquid"] .skin {
+    background: linear-gradient(#0b0912a8, #0b091285);
+  }
+  /* The light on its rim. */
+  .skin::after {
+    content: "";
+    position: absolute;
+    inset: -4px 0 0;
+    border-radius: inherit;
+    padding: 1.4px;
+    opacity: 0;
+    background: linear-gradient(#fff0 30%, #ffffff59 80%, #ffffffb8);
+    mask:
+      linear-gradient(#000 0 0) content-box exclude,
+      linear-gradient(#000 0 0);
+    transition: opacity 0.07s;
+  }
+  .island .skin::after {
+    inset: 0;
+  }
+  .clear .skin::after {
+    opacity: 1;
+    transition: opacity 0.45s;
+  }
+  .clear .goo {
+    opacity: 0;
+  }
+  .clear[data-finish="liquid"] .notch::before,
+  .clear[data-finish="liquid"] .notch::after {
+    opacity: 0;
+    transition: opacity 0.45s;
   }
   .notch::before,
   .notch::after {
@@ -938,8 +1286,118 @@
   .away .notch {
     transform: translate(-50%, -130%);
   }
-  .dropping .notch {
+  .dropping .notch,
+  .dropping .pills {
     visibility: hidden;
+  }
+
+  /* ---------- the pills beside it ---------- */
+  .defs {
+    position: absolute;
+    width: 0;
+    height: 0;
+  }
+  .pills {
+    position: absolute;
+    inset: 0 0 auto;
+    height: 90px;
+    pointer-events: none;
+    transition:
+      transform 0.4s var(--ease),
+      opacity 0.3s;
+  }
+  .hidden-notch .pills,
+  .away .pills {
+    transform: translateY(-60px);
+  }
+  .away .pills {
+    opacity: 0;
+  }
+  .goo {
+    position: absolute;
+    inset: 0;
+    filter: url(#goo);
+    /* Its own layer: Glow moving above doesn't draw the filter again. */
+    will-change: transform;
+  }
+  .drop,
+  .stem,
+  .pill {
+    position: absolute;
+    left: 50%;
+    top: 0;
+    height: var(--p);
+  }
+  .island .drop,
+  .island .stem,
+  .island .pill {
+    top: 10px;
+  }
+  .island .small .drop,
+  .island .small .stem,
+  .island .small .pill {
+    top: 6px;
+  }
+  .drop,
+  .pill {
+    width: var(--p);
+    margin-left: calc(var(--p) / -2);
+    border-radius: 50%;
+    transform: translateX(var(--x));
+    transition: transform 0.75s cubic-bezier(0.3, 1.25, 0.4, 1);
+  }
+  .drop,
+  .stem {
+    background: var(--black);
+  }
+  /* The notch's own outline again, under it, for the drops to pull away from. */
+  .stem {
+    width: 200px;
+    translate: -50% 0;
+    border-radius: 0 0 calc(var(--p) / 2) calc(var(--p) / 2);
+    transition: width 0.55s var(--spring);
+  }
+  .island .stem {
+    border-radius: calc(var(--p) / 2);
+  }
+  .stem.small {
+    width: 120px;
+  }
+  .stem.focusing {
+    width: 330px;
+  }
+  .stem.wide {
+    width: 390px;
+  }
+  .pill {
+    display: grid;
+    place-items: center;
+    pointer-events: auto;
+    opacity: 0;
+    transition:
+      transform 0.75s cubic-bezier(0.3, 1.25, 0.4, 1),
+      opacity 0.2s;
+  }
+  .pill.out {
+    opacity: 1;
+    transition-delay: 0s, 0.25s;
+  }
+  .pill svg {
+    width: 70%;
+    height: 70%;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .pill.agent {
+    color: #8fb8ff;
+  }
+  .pill.agent b {
+    font-size: 14px;
+    font-weight: 650;
+    font-variant-numeric: tabular-nums;
   }
   .away .notch {
     opacity: 0;
@@ -1000,6 +1458,30 @@
   .notch.open.short {
     height: 186px;
   }
+  /* A reminder being written. */
+  .notch.open.tall {
+    height: 318px;
+  }
+  .notch.open.low {
+    height: 182px;
+  }
+  .notch.open.low.picked {
+    height: 224px;
+  }
+  .notch.open.low.asking {
+    height: 316px;
+  }
+  .notch.open.low.answered {
+    height: 372px;
+  }
+  .notch.open.low.reading {
+    height: 332px;
+  }
+  .notch.over {
+    box-shadow:
+      0 0 0 2px rgba(255, 255, 255, 0.3),
+      0 14px 60px color-mix(in oklab, var(--c1) 40%, transparent);
+  }
   .notch.alert.ask {
     height: 150px;
   }
@@ -1009,6 +1491,10 @@
   }
   .notch.busy {
     width: 390px;
+  }
+  .notch.volm {
+    width: 330px;
+    height: 34px;
   }
   .notch.alert {
     width: 540px;
@@ -1031,12 +1517,53 @@
     pointer-events: none;
     transition: opacity 0.18s ease;
   }
-  .notch:not(.open):not(.alert) .v-rest,
+  .notch:not(.open):not(.alert):not(.volm) .v-rest,
+  .notch.volm .v-vol,
   .notch.open .v-open,
   .notch.alert .v-alert {
     opacity: 1;
     pointer-events: auto;
     transition-delay: 0.16s;
+  }
+
+  /* ---------- the volume ---------- */
+  .v-vol {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 0 16px;
+    font-size: 13px;
+  }
+  .v-vol svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    fill: currentColor;
+  }
+  .v-vol .w {
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 2;
+    stroke-linecap: round;
+  }
+  .vbar {
+    flex: 1;
+    height: 5px;
+    border-radius: 9px;
+    background: rgba(255, 255, 255, 0.18);
+    overflow: hidden;
+  }
+  .vbar i {
+    display: block;
+    height: 100%;
+    border-radius: 9px;
+    background: linear-gradient(90deg, var(--c1), var(--c2));
+    transition: width 0.12s ease-out;
+  }
+  .vnum {
+    min-width: 36px;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
   }
 
   /* ---------- resting row ---------- */
@@ -1076,7 +1603,12 @@
     height: 28px;
     padding-left: 6px;
   }
+  .v-open > .head {
+    gap: 5px;
+  }
   .tab {
+    flex: none;
+    white-space: nowrap;
     color: var(--mute);
     padding: 5px 10px;
     border-radius: 99px;
@@ -1138,7 +1670,10 @@
     border-radius: 50%;
     border: 2px solid rgba(255, 255, 255, 0.15);
     border-top-color: #e8a07a;
-    animation: spin 0.9s linear infinite;
+  }
+  /* No Glow to turn with (the vinyl or the cover sits there): 30 a second. */
+  .spin.own {
+    animation: spin 0.9s steps(27) infinite;
   }
   /* several agents: one dot each, the one being shown lit */
   .adots {
@@ -1278,27 +1813,20 @@
   .k .agent {
     color: #e8a07a;
   }
-  .ftimer {
-    margin-left: auto;
-    font-size: 12.5px;
-    font-weight: 600;
+  .counting .buddy,
+  .rung .buddy.big {
+    display: none;
+  }
+  .ctimer {
+    font-weight: 650;
     font-variant-numeric: tabular-nums;
-    color: color-mix(in oklab, var(--c3) 85%, white);
+    color: color-mix(in oklab, var(--k) 80%, white);
   }
-  .fbar {
-    position: absolute;
-    left: 20px;
-    right: 20px;
-    bottom: 3px;
-    height: 2px;
-    border-radius: 2px;
-    background: rgba(255, 255, 255, 0.08);
-    overflow: hidden;
+  .rung .atext .k b {
+    color: color-mix(in oklab, var(--k) 80%, white);
   }
-  .fbar i {
-    display: block;
-    height: 100%;
-    background: linear-gradient(90deg, var(--c1), var(--c3));
+  .rung.alert .tint::before {
+    background: radial-gradient(60% 90% at 10% 60%, color-mix(in oklab, var(--k) 35%, transparent), transparent 70%);
   }
   .v-alert {
     display: grid;
@@ -1525,7 +2053,7 @@
   .v-open {
     padding: 10px 18px 16px;
     display: grid;
-    grid-template-rows: auto 1fr;
+    grid-template: auto 1fr / minmax(0, 1fr);
     gap: 10px;
   }
   .music {
@@ -1649,7 +2177,10 @@
       transition-duration: 0.01s;
     }
     .notch,
-    .buddy {
+    .buddy,
+    .drop,
+    .stem,
+    .pill {
       transition-duration: 0.01s;
     }
     .vinyl {

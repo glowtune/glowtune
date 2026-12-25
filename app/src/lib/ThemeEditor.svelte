@@ -6,6 +6,7 @@
   import { listen } from "@tauri-apps/api/event";
   import { open, save } from "@tauri-apps/plugin-dialog";
   import { theme as active, FONT_STACKS, type Theme } from "$lib/theme.svelte";
+  import { GLOW_NOTES } from "$lib/glowShape.svelte";
 
   type ThemeInfo = { id: string; name: string; author: string; bundled: boolean; swatch: string[] };
 
@@ -289,9 +290,15 @@
         <option value="bars">Equalizer · a ring of bars on the beat</option>
         <option value="neon">Neon · a thin tube inside the edge</option>
         <option value="tide">Tide · swells rolling up the sides</option>
+        <option value="infinity">Infinity · frames receding like an infinity mirror</option>
+        <option value="flames">Flames · tongues of light licking inward</option>
+        <option value="roses">Roses · a chrome vine with thorns round the screen</option>
+        <option value="christmas">Christmas · a pine garland with lights and ornaments</option>
+        <option value="halloween">Halloween · bare branches with lit pumpkins</option>
       </select>
     </label>
     <p class="hint">Changes the shape and position of the light. Each theme remembers its own effect.</p>
+    {#if GLOW_NOTES[draft.glow.effect]}<p class="hint">{GLOW_NOTES[draft.glow.effect]}</p>{/if}
     <label class="slider"><span>Formation speed</span><input type="range" min="0" max="3" step="0.1" bind:value={draft.glow.effect_speed} disabled={draft.glow.effect === "still" || draft.glow.effect === "pulse"} oninput={edit} /></label>
     <label class="slider"><span>Formation strength</span><input type="range" min="0" max="1" step="0.05" bind:value={draft.glow.effect_strength} disabled={draft.glow.effect === "still"} oninput={edit} /></label>
     <label class="check">
@@ -319,6 +326,8 @@
         <option value="snow">Snow</option>
         <option value="fireflies">Fireflies</option>
         <option value="bubbles">Bubbles</option>
+        <option value="rain">Rain</option>
+        <option value="petals">Petals</option>
       </select>
     </label>
     <p class="hint">Small lights follow the glow’s colors, formation and beats. Still freezes their motion too.</p>

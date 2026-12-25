@@ -26,17 +26,17 @@ Album-colored glow around your screen edges · lyrics in time with the song · a
 
 <br /><br />
 
-**[⬇️ Download for Windows](../../releases/latest)** &nbsp;·&nbsp; **[🛍️ Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)** &nbsp;·&nbsp; [🆕 What's new](#new-in-081) &nbsp;·&nbsp; [🔒 Privacy](PRIVACY.md) &nbsp;·&nbsp; [🐞 Report a bug](#report-a-problem) &nbsp;·&nbsp; **[☕ Support us](https://ko-fi.com/glowtune)**
+**[⬇️ Download for Windows](../../releases/latest)** &nbsp;·&nbsp; **[🛍️ Microsoft Store](https://apps.microsoft.com/detail/9NGDWTHP2QGW)** &nbsp;·&nbsp; [🆕 What's new](#-new-in-09) &nbsp;·&nbsp; [🔒 Privacy](PRIVACY.md) &nbsp;·&nbsp; [🐞 Report a bug](#-report-a-problem) &nbsp;·&nbsp; **[☕ Support us](https://ko-fi.com/glowtune)**
 
 [![Latest release](https://img.shields.io/github/v/release/glowtune/glowtune?style=flat-square&label=release)](../../releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/glowtune/glowtune/total?style=flat-square)](../../releases)
-[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square)](#install)
+[![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D6?style=flat-square)](#-install)
 [![GPL-3.0 license](https://img.shields.io/github/license/glowtune/glowtune?style=flat-square)](LICENSE)
 
 </div>
 
 > [!NOTE]
-> Glowtune is an early build. Things will break now and then; when they do, please [tell us](#report-a-problem).
+> Glowtune is an early build. Things will break now and then; when they do, please [tell us](#-report-a-problem).
 
 <p align="center">
   <b>Jump to:</b>
@@ -44,10 +44,10 @@ Album-colored glow around your screen edges · lyrics in time with the song · a
   <a href="#-new-the-notch">The notch</a> ·
   <a href="#-what-it-does">Features</a> ·
   <a href="#-install">Install</a> ·
-  <a href="#-hotkeys">Hotkeys</a> ·
-  <a href="#new-in-081">What's new</a> ·
+  <a href="#%EF%B8%8F-hotkeys">Hotkeys</a> ·
+  <a href="#-new-in-09">What's new</a> ·
   <a href="#-faq">FAQ</a> ·
-  <a href="#-build-from-source">Build</a>
+  <a href="#%EF%B8%8F-build-from-source">Build</a>
 </p>
 
 ---
@@ -62,7 +62,7 @@ Album-colored glow around your screen edges · lyrics in time with the song · a
     </td>
     <td width="50%" align="center">
       <img src="docs/media/lyrics.webp" alt="Synced lyrics filling the screen in the Lyrics view" /><br />
-      <b>Lyrics</b><br /><sub>Word by word, in 20 styles</sub>
+      <b>Lyrics</b><br /><sub>Word by word, in 24 styles</sub>
     </td>
   </tr>
   <tr>
@@ -97,9 +97,10 @@ A small black notch at the top of your screen, and the home of everything below.
 - 🖥️ **Models on your PC too.** Ollama and llama.cpp show up while they write a reply, with nothing to set up.
 - 🌐 **Servers over SSH.** Allow or deny Claude Code and Antigravity running on a server you watch.
 - 📎 **Drop a file on Glow** and ask a quick question.
-- ✅ **To-do, Reminders and Focus**, with Windows Do not disturb while you focus.
+- ✅ **To-do, Reminders and Focus**, with countdowns, a sound and a light when the time is up, and Windows Do not disturb while you focus.
+- 🗂️ **A Files tab.** Drop files, pictures, links or text on it and drag them out later.
 
-<sub><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> hides it. <a href="#new-in-081">What's new in 0.8.1 →</a></sub>
+<sub><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>I</kbd> hides it. <a href="#-new-in-09">What's new in 0.9 →</a></sub>
 
 </td>
   </tr>
@@ -114,7 +115,7 @@ Click a feature to open it.
 
 <br />
 
-The edges of your screens light up in the album's colors and pulse with the beat. Eleven shapes, from a soft ambient light to an equalizer, with particles if you like. It turns itself off when a game or video goes full screen.
+The edges of your screens light up in the album's colors and pulse with the beat. Sixteen shapes, from a soft ambient light to a chrome rose vine, with particles if you like. It turns itself off when a game or video goes full screen.
 
 <table>
   <tr>
@@ -140,7 +141,7 @@ The edges of your screens light up in the album's colors and pulse with the beat
 </table>
 
 <details>
-<summary><sub>✨ Plus seven particle styles</sub></summary>
+<summary><sub>✨ See seven of the nine particle styles</sub></summary>
 
 <table>
   <tr>
@@ -165,11 +166,11 @@ The edges of your screens light up in the album's colors and pulse with the beat
 </details>
 
 <details>
-<summary><b>🎤 Lyrics in time</b> &nbsp;<sub>word by word, 20 styles</sub></summary>
+<summary><b>🎤 Lyrics in time</b> &nbsp;<sub>word by word, 24 styles</sub></summary>
 
 <br />
 
-Word by word, in 20 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press **Sync** near its start to line the lyrics up with the singer, or nudge them with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>.</kbd> from any app.
+Word by word, in 24 styles, from a quiet line floating over your desktop to the whole screen. If a song is off, press **Sync** near its start to line the lyrics up with the singer, or nudge them with <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>,</kbd> and <kbd>.</kbd> from any app.
 
 <table>
   <tr>
@@ -185,7 +186,7 @@ Word by word, in 20 styles, from a quiet line floating over your desktop to the 
 </table>
 
 <details>
-<summary><sub>🎤 See the other 14 styles</sub></summary>
+<summary><sub>🎤 See 14 more styles</sub></summary>
 
 <table>
   <tr>
@@ -220,11 +221,11 @@ Word by word, in 20 styles, from a quiet line floating over your desktop to the 
 </details>
 
 <details>
-<summary><b>🎨 Wallpapers that move</b> &nbsp;<sub>11 looks, all on the beat</sub></summary>
+<summary><b>🎨 Wallpapers that move</b> &nbsp;<sub>12 looks, all on the beat</sub></summary>
 
 <br />
 
-A moving wallpaper for whatever's playing, in eleven looks. They all move with the beat.
+A moving wallpaper for whatever's playing, in twelve looks. They all move with the beat.
 
 <table>
   <tr>
@@ -351,7 +352,21 @@ They work from any app. Settings › Hotkeys has the full list.
 
 </details>
 
-## 🆕 New in 0.8.1
+## 🆕 New in 0.9
+
+- **Four new lyric styles:** Chrome, Editor, Spiral and Graph.
+- **Five new edge glows:** Roses, Christmas, Halloween, Infinity and Flames, and two new particles, Rain and Petals.
+- **New Reminders and Focus on the notch:** icons, colors, countdowns, a time you roll in, and a sound and light when the time is up.
+- **A Files tab in the notch:** drop files, pictures, links or text on it, drag them out later, or ask your AI about a few of them together.
+- **Light from the notch** when a reminder is up or an AI agent starts, needs you or is done.
+- **Liquid glass** for the open notch and for Glowtune's windows.
+- **Shuffle, new clocks, docks and album art** in the desktop scene. The wallpaper and the scene keep their own looks on every screen, and the background can be your own Windows wallpaper.
+- **Steadier and lighter:** a freeze and a crash are fixed, and it uses less CPU.
+
+<details>
+<summary><b>New in 0.8.1</b> &nbsp;<sub>local models, AI on a server</sub></summary>
+
+<br />
 
 - **Your own model shows on the notch.** While a model on your PC writes a reply (the Ollama app, `ollama run`, llama.cpp), the notch shows it, with nothing to set up. Glowtune only watches how busy the model's process is; it never sees your chat.
 - **Allow / Deny on a server too.** Claude Code and Antigravity on a server you watch over your own SSH can now ask on the notch, after a one-time setup command you paste on that server.
@@ -369,6 +384,8 @@ They work from any app. Settings › Hotkeys has the full list.
 - **Codex needs one more step.** After you press Connect, trust the new hooks in the Codex app (Settings › Hooks), then start a new chat. AI sessions that were already open when you pressed Connect don't show up.
 - **Gemini CLI, Copilot CLI and Cursor** are less tested than Claude Code, Codex and Antigravity.
 - The installer isn't code-signed yet, so SmartScreen shows a warning. Choose *More info › Run anyway*, or use the Microsoft Store.
+
+</details>
 
 </details>
 
@@ -461,7 +478,7 @@ No account, no analytics, no Glowtune server. Your settings, listening stats and
 
 ## 🐞 Report a problem
 
-[Open an issue](../../issues/new/choose), send it from the app (Settings › Feedback), ask on [our Discord](https://discord.gg/j6sxamF2ds), or email [Preet.saini.0@outlook.com](mailto:Preet.saini.0@outlook.com). Say what you did, what happened and what was playing; a screenshot helps. Security problems: [SECURITY.md](SECURITY.md).
+[Open an issue](../../issues/new/choose), send it from the app (Settings › Feedback), ask on [our Discord](https://discord.gg/j6sxamF2ds), write to us on [Instagram](https://www.instagram.com/glowtune.glow), or email [Preet.saini.0@outlook.com](mailto:Preet.saini.0@outlook.com). Say what you did, what happened and what was playing; a screenshot helps. Security problems: [SECURITY.md](SECURITY.md).
 
 ## ☕ Support Glowtune
 
@@ -504,6 +521,8 @@ These projects showed what music on a screen can feel like. Glowtune's code, des
 - [lyrcing](https://github.com/yuvraj0011/lyrcing): emoji bursting out of the lyrics.
 - [type-garden](https://type-garden.vercel.app): letters that grow plants, which became our Garden style.
 - [JIZURA](https://github.com/852wa/JIZURA): lyric-video motion, behind Shards, Code, Melt and Tags.
+- [LyricalStudio](https://github.com/arijit-debug/LyricalStudio): the lyric graph, which became our Graph style.
+- [Lyricod](https://github.com/Indarkdust/Lyricod-App): real liquid glass on Windows, which became our Liquid glass window look.
 - Spotify's full-screen lyrics, which set the bar.
 
 The notch is built on code from [Coucou](https://github.com/Louis-CFM/coucou) by Louis Raillé (MIT): its never-focused notch window, the bridge that lets the notch see and answer AI coding agents, and the animation engine behind Glow. Thank you for making it open source. Only the code is used; Glow, its sounds and Glowtune's look are our own, and Glowtune isn't made or endorsed by Coucou's author. The full notice is in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).

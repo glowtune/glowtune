@@ -21,6 +21,7 @@
   import { theme, FONT_STACKS } from "$lib/theme.svelte";
   import { searchSettings, didYouMean, SECTION_NAMES, type SettingHit } from "$lib/settingsIndex";
   import { parseOffset, formatOffset } from "$lib/lyricsTiming";
+  import { SOUNDS, timeUp } from "../notch/planner.svelte";
 
   type Settings = {
     glowEnabled: boolean;
@@ -38,10 +39,16 @@
     playerStyle: string;
     playerSize: string;
     taskbarPlayer: string;
+    windowLook: string;
+    glassSee: number;
+    glassTint: string;
     notchEnabled: boolean;
     notchShape: string;
     notchOpenOn: string;
     notchBuddy: string;
+    notchLight: string;
+    notchSound: string;
+    notchFinish: string;
     agentDing: boolean;
     deskGlow: boolean;
     typingPace: boolean;
@@ -136,6 +143,10 @@
     { id: "poster", name: "Poster" },
     { id: "messages", name: "Messages" },
     { id: "spark", name: "Spark" },
+    { id: "graph", name: "Graph" },
+    { id: "chrome", name: "Chrome" },
+    { id: "editor", name: "Editor" },
+    { id: "spiral", name: "Spiral" },
   ];
 
   let s = $state<Settings | null>(null);
@@ -476,7 +487,11 @@
   <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M19.3 5.3A17 17 0 0 0 15 4l-.5 1.1a15.6 15.6 0 0 0-5 0L9 4a17 17 0 0 0-4.3 1.3C2 9.4 1.3 13.4 1.6 17.3A17.2 17.2 0 0 0 6.9 20l1.1-1.8a11 11 0 0 1-1.7-.8l.4-.3a12.3 12.3 0 0 0 10.6 0l.4.3c-.5.3-1.1.6-1.7.8l1.1 1.8a17.1 17.1 0 0 0 5.3-2.7c.4-4.5-.7-8.5-3.1-12ZM8.5 15c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Zm7 0c-1 0-1.9-1-1.9-2.1s.8-2.1 1.9-2.1 1.9 1 1.9 2.1-.8 2.1-1.9 2.1Z" /></svg>
 {/snippet}
 
-<main style:--c1={palette[0]} style:--c2={palette[1] ?? palette[0]}>
+{#snippet instagramLogo()}
+  <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5.5" /><circle cx="12" cy="12" r="4.2" /><circle cx="17.2" cy="6.8" r="1.2" fill="currentColor" stroke="none" /></svg>
+{/snippet}
+
+<main class="pane" style:--c1={palette[0]} style:--c2={palette[1] ?? palette[0]}>
   <nav class="side" data-tauri-drag-region>
     <p class="brand" data-tauri-drag-region>Glowtune</p>
     <h1 data-tauri-drag-region>Settings</h1>
@@ -524,6 +539,70 @@
     {#key section}
       <div class="body" in:fade={{ duration: 160 }}>
         {#if section === "themes"}
+          {#if s}
+            <div class="card">
+              <div class="row">
+                <div>
+                  <h3>Window look</h3>
+                  <p class="hint">For Settings, the player and our small cards. Liquid glass bends what's behind the window at its edges. It uses about 55 to 75 MB more memory while they're open, and holds still during full-screen games.</p>
+                  {#if theme.look.failed}
+                    <p class="hint warn">Liquid glass doesn't work on this PC (it needs a recent Windows 11), so the windows keep the blur.</p>
+                  {/if}
+                </div>
+                <div class="chips" style="flex: none" role="radiogroup" aria-label="Window look">
+                  {#each [{ id: "blur", name: "Blur" }, { id: "liquid", name: "Liquid glass" }] as st}
+                    <button
+                      role="radio"
+                      aria-checked={s.windowLook === st.id}
+                      class:on={s.windowLook === st.id}
+                      onclick={() => {
+                        if (s) s.windowLook = st.id;
+                        commit();
+                      }}>{st.name}</button
+                    >
+                  {/each}
+                </div>
+              </div>
+              {#if s.windowLook === "liquid"}
+                <div class="row">
+                  <h3 class="sub">See-through</h3>
+                  <div class="size">
+                    <input
+                      type="range"
+                      min="0"
+                      max="1"
+                      step="0.05"
+                      aria-label="See-through"
+                      value={s.glassSee}
+                      oninput={(e) => {
+                        if (!s) return;
+                        s.glassSee = Number((e.currentTarget as HTMLInputElement).value);
+                        document.documentElement.style.setProperty("--see", String(s.glassSee));
+                      }}
+                      onchange={commit}
+                    />
+                    <output>{Math.round(s.glassSee * 100)}%</output>
+                  </div>
+                </div>
+                <div class="row">
+                  <h3 class="sub">Glass color</h3>
+                  <div class="chips" role="radiogroup" aria-label="Glass color">
+                    {#each [{ id: "none", name: "From the theme" }, { id: "album", name: "Album colors" }] as st}
+                      <button
+                        role="radio"
+                        aria-checked={s.glassTint === st.id}
+                        class:on={s.glassTint === st.id}
+                        onclick={() => {
+                          if (s) s.glassTint = st.id;
+                          commit();
+                        }}>{st.name}</button
+                      >
+                    {/each}
+                  </div>
+                </div>
+              {/if}
+            </div>
+          {/if}
           <ThemeEditor />
         {:else if section === "store"}
           <Store />
@@ -816,7 +895,7 @@
             {/each}
             {#if s.stageLayer === "wallpaper"}
               <div class="row">
-                <p class="hint">The wallpaper keeps its own layout and styles, apart from the normal scene's. To move the lyrics and clock, or change their style and the background, the scene comes to the front for a moment; press Done when you're finished. Ctrl+Alt+E does the same, and Ctrl+Alt+W switches between the two places.</p>
+                <p class="hint">The wallpaper keeps its own layout, looks and shuffle, apart from the scene behind your windows. To move the lyrics and clock, or change their style and the background, the scene comes to the front for a moment; press Done when you're finished. Ctrl+Alt+E does the same, and Ctrl+Alt+W switches between the two places.</p>
                 <button class="open" onclick={() => invoke("stage_arrange")}>Edit the wallpaper</button>
               </div>
               <p class="hint">For the cleanest look, hide your desktop icons: right-click the desktop, View, Show desktop icons. Wallpaper Engine and Lively pause while the scene covers every screen.</p>
@@ -835,6 +914,8 @@
               </label>
             </div>
           </div>
+          {#if s.stageLayer !== "wallpaper"}
+          <!-- (As your wallpaper: all of it is in Your screens.) -->
           <fieldset class="card" disabled={!s.stageEnabled}>
             <h3>Show</h3>
             <!-- Each screen its own: the clock, lyrics and background are per screen (Your screens). -->
@@ -853,6 +934,7 @@
               </label>
             {/each}
           </fieldset>
+          {/if}
             {#if !s.stageEachScreen}
             <fieldset class="card" disabled={!s.stageEnabled}>
               <h3>Screen</h3>
@@ -1167,6 +1249,52 @@
                   >
                 {/each}
               </div>
+              <p class="hint">When open</p>
+              <div class="chips" role="radiogroup" aria-label="When the notch is open">
+                {#each [{ id: "black", name: "Black" }, { id: "melt", name: "Melts to glass" }, { id: "liquid", name: "Liquid glass" }] as st}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchFinish === st.id}
+                    class:on={s.notchFinish === st.id}
+                    onclick={() => {
+                      if (s) s.notchFinish = st.id;
+                      commit();
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
+              {#if s.notchFinish !== "black"}
+                <p class="hint">Glass bends what's behind the notch while it's open, so it uses a little more graphics power then. Closed, and in games, the notch is black.</p>
+              {/if}
+              <p class="hint">Sound when a reminder's or the focus timer's time is up</p>
+              <div class="chips" role="radiogroup" aria-label="Time's up sound">
+                {#each Object.entries(SOUNDS) as [id, st]}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchSound === id}
+                    class:on={s.notchSound === id}
+                    onclick={() => {
+                      if (s) s.notchSound = id;
+                      commit();
+                      timeUp(id);
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
+              <p class="hint">Light from the notch when a reminder's time is up (in its color), when the focus timer or its break ends, when an AI agent starts, needs you or is done, and when a hotkey changes the volume</p>
+              <div class="chips" role="radiogroup" aria-label="Light from the notch">
+                {#each [{ id: "wave", name: "Light and wave" }, { id: "edge", name: "Edge only" }, { id: "off", name: "Off" }] as st}
+                  <button
+                    role="radio"
+                    aria-checked={s.notchLight === st.id}
+                    class:on={s.notchLight === st.id}
+                    onclick={() => {
+                      if (s) s.notchLight = st.id;
+                      commit();
+                    }}>{st.name}</button
+                  >
+                {/each}
+              </div>
             {/if}
           </div>
           <div class="card" id="agents-card">
@@ -1430,12 +1558,21 @@
           </div>
           <FeedbackForm />
           <div class="card">
+            <h3>Support Glowtune</h3>
+            <p class="hint">It's free and open source. A coffee or a star helps us keep building it.</p>
+            <div class="report">
+              <button class="open primary" onclick={() => invoke("open_support", { to: "kofi" })}>☕ Support us on Ko-fi</button>
+              <button class="open" onclick={() => invoke("open_support", { to: "star" })}>⭐ Star us on GitHub</button>
+            </div>
+          </div>
+          <div class="card">
             <h3>Other ways</h3>
             <div class="report">
               <button class="open" onclick={() => invoke("open_support", { to: "issues" })}>Report on GitHub</button>
               <button class="open" onclick={() => invoke("open_support", { to: "email" })}>Email us</button>
               <button class="open" onclick={() => invoke("open_support", { to: "rate" })}>Rate Glowtune in the Microsoft Store</button>
               <button class="open discord" onclick={() => invoke("open_support", { to: "discord" })}>{@render discordLogo()} Ask on Discord</button>
+              <button class="open instagram" onclick={() => invoke("open_support", { to: "instagram" })}>{@render instagramLogo()} Follow us on Instagram</button>
             </div>
           </div>
         {:else if section === "about"}
@@ -1454,6 +1591,14 @@
             </div>
           </div>
           <div class="card">
+            <h3>Support Glowtune</h3>
+            <p class="hint">It's free and open source. A coffee or a star helps us keep building it.</p>
+            <div class="report">
+              <button class="open primary" onclick={() => invoke("open_support", { to: "kofi" })}>☕ Support us on Ko-fi</button>
+              <button class="open" onclick={() => invoke("open_support", { to: "star" })}>⭐ Star us on GitHub</button>
+            </div>
+          </div>
+          <div class="card">
             <div class="row">
               <div>
                 <h3>Discord</h3>
@@ -1463,6 +1608,15 @@
                 {@render discordLogo()}
                 Join the Discord
               </button>
+            </div>
+          </div>
+          <div class="card">
+            <div class="row">
+              <div>
+                <h3>Instagram</h3>
+                <p class="hint">Short videos of new looks and features. We're @glowtune.glow.</p>
+              </div>
+              <button class="open instagram" onclick={() => invoke("open_support", { to: "instagram" })}>{@render instagramLogo()} Follow us</button>
             </div>
           </div>
           {@const u = updates.view}
@@ -1572,6 +1726,16 @@
       var(--tint);
     border-radius: 0; /* the window has its own corners */
     overflow: hidden;
+  }
+
+  /* On liquid glass: lighter panels, no dark sidebar. */
+  :global(:root.liquid) .side {
+    background: transparent;
+  }
+  :global(:root.liquid) .card {
+    border-color: transparent;
+    border-radius: 18px;
+    background: rgba(255, 255, 255, 0.08);
   }
 
   /* ── Sidebar ─────────────────────────────────────── */
@@ -2155,6 +2319,7 @@
     background: color-mix(in oklab, var(--c1) 25%, rgba(255, 255, 255, 0.06));
   }
   /* Discord's own blurple, so the button reads as Discord at a glance. */
+  .open.instagram,
   .open.discord {
     display: inline-flex;
     align-items: center;
@@ -2166,6 +2331,12 @@
   }
   .open.discord:hover {
     background: #4752c4;
+  }
+  .open.instagram {
+    background: linear-gradient(60deg, #c4420f, #c9234f 45%, #9a2fb0);
+  }
+  .open.instagram:hover {
+    background: linear-gradient(60deg, #a9380c, #ad1d43 45%, #832796);
   }
   .about .big {
     margin: 0;

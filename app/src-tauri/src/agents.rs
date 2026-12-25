@@ -512,12 +512,31 @@ impl Agents {
     }
 }
 
+/// What the notch's light shows for these sessions. A chat with a model on this
+/// PC never lights it (nor dings): every reply would.
+fn light_of(sessions: &[Session]) -> Option<overlay::LightTone> {
+    let any = |state: &str| {
+        sessions
+            .iter()
+            .any(|s| s.state == state && !crate::local_models::is_local(&s.agent))
+    };
+    if any("ask") {
+        Some(overlay::LightTone::Ask)
+    } else if any("working") {
+        Some(overlay::LightTone::Work)
+    } else {
+        None
+    }
+}
+
 fn publish(app: &AppHandle) {
     let Some(agents) = app.try_state::<Agents>() else {
         return;
     };
+    let view = agents.view();
     crate::notch::set_agent_ask(app, agents.any_card());
-    let _ = app.emit("agents", agents.view());
+    crate::notch::set_agent_light(app, light_of(&view));
+    let _ = app.emit("agents", view);
 }
 
 /// Starts the pipe server (one thread, asleep until a relay connects).
@@ -549,6 +568,9 @@ pub(crate) fn take_remote(app: &AppHandle, payload: &Value) {
         return;
     };
     let (_, finished) = agents.apply_event(payload, now_ms());
+    if finished {
+        crate::notch::agent_finished(app);
+    }
     if finished && crate::current_settings(app).agent_ding {
         let _ = app.emit("agent-done", text(payload, "cwd"));
     }
@@ -710,6 +732,9 @@ fn handle(app: &AppHandle, conn: &mut dyn Conn) {
         }
     }
     let (ask, finished) = agents.apply_event(&payload, now_ms());
+    if finished {
+        crate::notch::agent_finished(app);
+    }
     if finished && crate::current_settings(app).agent_ding {
         let _ = app.emit("agent-done", text(&payload, "cwd"));
     }
@@ -1455,6 +1480,18 @@ mod tests {
         assert!(!ask.card);
         assert_eq!(ask.question.as_deref(), Some("Which look?"));
         assert!(!a.any_card());
+    }
+
+    #[test]
+    fn the_light_follows_agents_but_not_a_chat_on_this_pc() {
+        let a = Agents::default();
+        let ev = |id: &str, agent: &str, event: &str| json!({"session_id": id, "glowtune_agent": agent, "hook_event_name": event, "tool_name": "Bash"});
+        a.apply(&ev("1", "ollama", "UserPromptSubmit"), 1);
+        assert_eq!(light_of(&a.view()), None);
+        a.apply(&ev("2", "claude", "UserPromptSubmit"), 2);
+        assert_eq!(light_of(&a.view()), Some(overlay::LightTone::Work));
+        a.apply(&ev("3", "codex", "PermissionRequest"), 3);
+        assert_eq!(light_of(&a.view()), Some(overlay::LightTone::Ask));
     }
 
     #[test]

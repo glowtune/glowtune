@@ -6,6 +6,8 @@
 //!                                     ├─ "osd" event → the page draws it
 //!                                     └─ hidden again 1.8 s after the last toast
 //! ```
+//! The volume shows in the notch instead while that can be seen (`notch`).
+//!
 //! Click-through, never takes focus, topmost (shows over borderless games).
 //!
 //! With Settings → Hotkeys → "Lighter pop-up (beta)" on, the same pill is
@@ -63,6 +65,12 @@ pub fn show(app: &AppHandle, toast: Toast) {
 }
 
 fn show_now(app: &AppHandle, toast: &Toast) -> tauri::Result<()> {
+    if toast.icon == "volume"
+        && let Some(level) = toast.level
+        && crate::notch::show_volume(app, level)
+    {
+        return Ok(());
+    }
     if native_wanted(app) && show_native(app, toast) {
         remember(app, toast);
         // Switched over while the web pop-up existed: let the browser go.

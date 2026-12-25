@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::sync::Mutex;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, POINT, WPARAM};
+use windows::Win32::Foundation::{COLORREF, CloseHandle, HWND, LPARAM, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::MapWindowPoints;
 use windows::Win32::System::Diagnostics::ToolHelp::{
     CreateToolhelp32Snapshot, PROCESSENTRY32W, Process32FirstW, Process32NextW, TH32CS_SNAPPROCESS,
@@ -32,10 +32,10 @@ use windows::Win32::System::Threading::{
     OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, FindWindowExW, FindWindowW, GA_PARENT, GWL_STYLE, GetAncestor, GetClassNameW,
-    GetParent, GetWindowLongPtrW, HWND_TOP, IsWindow, SMTO_NORMAL, SWP_FRAMECHANGED,
-    SWP_NOACTIVATE, SendMessageTimeoutW, SetParent, SetWindowLongPtrW, SetWindowPos, WS_CHILD,
-    WS_POPUP,
+    EnumWindows, FindWindowExW, FindWindowW, GA_PARENT, GWL_EXSTYLE, GWL_STYLE, GetAncestor,
+    GetClassNameW, GetParent, GetWindowLongPtrW, HWND_TOP, IsWindow, LWA_ALPHA, SMTO_NORMAL,
+    SWP_FRAMECHANGED, SWP_NOACTIVATE, SendMessageTimeoutW, SetLayeredWindowAttributes, SetParent,
+    SetWindowLongPtrW, SetWindowPos, WS_CHILD, WS_EX_LAYERED, WS_POPUP,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR, w};
 
@@ -169,6 +169,30 @@ pub fn attach(hwnd: isize, rect: [i32; 4]) -> bool {
             SWP_NOACTIVATE | SWP_FRAMECHANGED,
         )
         .is_ok()
+    }
+}
+
+/// A window in the layer lets the user's own wallpaper through where its page
+/// draws nothing. Windows only blends a window inside another one when it is
+/// "layered" (tried on build 26300: without it the empty parts are black).
+/// The page must have been made see-through too.
+pub fn see_through(hwnd: isize, on: bool) {
+    let window = HWND(hwnd as *mut _);
+    // SAFETY: an extended style of our own window.
+    unsafe {
+        let now = GetWindowLongPtrW(window, GWL_EXSTYLE);
+        let layered = WS_EX_LAYERED.0 as isize;
+        if (now & layered != 0) == on {
+            return;
+        }
+        SetWindowLongPtrW(
+            window,
+            GWL_EXSTYLE,
+            if on { now | layered } else { now & !layered },
+        );
+        if on && let Err(e) = SetLayeredWindowAttributes(window, COLORREF(0), 255, LWA_ALPHA) {
+            tracing::warn!("desktop scene: couldn't make it see-through: {e}");
+        }
     }
 }
 

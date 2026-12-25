@@ -407,7 +407,8 @@ pub(crate) fn since_page_input(app: &AppHandle) -> Option<f64> {
         .ok()
 }
 
-/// Tells the sound engine which process tree plays this window's audio.
+/// Tells the sound engine which process tree plays this window's audio, and
+/// has Windows call its music "Glowtune".
 #[cfg(windows)]
 fn report_browser_process(app: &AppHandle, window: &tauri::WebviewWindow) {
     let app = app.clone();
@@ -422,6 +423,7 @@ fn report_browser_process(app: &AppHandle, window: &tauri::WebviewWindow) {
         };
         match ok {
             Ok(()) if pid != 0 => {
+                crate::media_name::follow(pid);
                 if let Some(sound) = app.try_state::<crate::sound::Sound>() {
                     sound.window_opened(pid);
                 }

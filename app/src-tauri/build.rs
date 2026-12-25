@@ -1,7 +1,13 @@
 fn main() {
     println!("cargo:rerun-if-changed=icons/icon.ico");
     whats_new();
-    tauri_build::build()
+    println!("cargo:rerun-if-changed=glowtune.manifest");
+    // Tauri's own manifest plus "made for Windows 10 and 11": without that
+    // Windows refuses the see-through scene under the desktop icons.
+    let windows =
+        tauri_build::WindowsAttributes::new().app_manifest(include_str!("glowtune.manifest"));
+    tauri_build::try_build(tauri_build::Attributes::new().windows_attributes(windows))
+        .expect("tauri build");
 }
 
 /// Copies this version's release notes (docs/release-notes-<version>.md)

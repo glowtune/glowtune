@@ -1,10 +1,16 @@
 <script lang="ts">
-  // Focus: pick a length, a break and a task, start; while it runs, the
-  // time left, "Take the break now" (or "Back to focus" on the break) and
-  // Stop. Glow sits in the ring with headphones (the page draws it into
-  // `cv`). The last choices come back next time (Rust keeps them).
-  import { planner, clock } from "./planner.svelte";
-  import Minutes from "./Minutes.svelte";
+  // Focus: what it's for, its icon and color, how long and the break after it,
+  // set like a countdown in Reminders (numbers you roll, or the dial). While it
+  // runs: a ring in its color with Glow in headphones inside (the page draws it
+  // into `cv`), more time, "Take the break now" and Stop.
+  import Badge from "./Badge.svelte";
+  import Dial from "./Dial.svelte";
+  import Drum from "./Drum.svelte";
+  import Picker from "./Picker.svelte";
+  import { focusDraft as d } from "./focusDraft.svelte";
+  import { BREAK_LOOK, MIN, left } from "./look";
+  import { planner, timeOf, type FocusForm } from "./planner.svelte";
+  import "./form.css";
 
   let {
     now,
@@ -17,83 +23,157 @@
     buddy?: string;
     cover?: string;
     cv?: HTMLCanvasElement;
-    onstart: (minutes: number, breakMin: number, task: string, todoId: number | null, quiet: boolean) => void;
+    onstart: (f: FocusForm) => void;
   } = $props();
 
-  let len = $state(planner.last.minutes);
-  let brk = $state(planner.last.breakMin);
-  let pick = $state<string>("");
-  let quiet = $state(planner.last.quiet);
-  // The remembered choices arrive with the first "planner" data.
-  let seeded = false;
   $effect(() => {
     const l = planner.data.last;
-    if (!l || seeded) return;
-    seeded = true;
-    len = l.minutes;
-    brk = l.breakMin;
-    quiet = l.quiet;
+    if (l) d.seed(l);
+  });
+  // Its to-do is done or gone: not the next one's name.
+  $effect(() => {
+    if (d.todoId !== null && !planner.open.some((t) => t.id === d.todoId)) d.choose(null);
   });
 
   const f = $derived(planner.data.focus);
-  const left = $derived(f ? f.endsMs - now : len * 60000);
-  const done = $derived(f ? Math.min(100, Math.max(0, (1 - left / f.totalMs) * 100)) : 0);
+  const resting = $derived(f?.phase === "break");
+  const look = $derived(!f ? d : resting ? BREAK_LOOK : planner.last);
+  const rest = $derived(f ? Math.max(0, f.endsMs - now) : 0);
+  const share = $derived(f ? Math.min(1, rest / f.totalMs) : 0);
+  const two = (v: number) => String(v).padStart(2, "0");
 
   function start() {
-    const t = planner.open.find((x) => String(x.id) === pick);
-    onstart(len, brk, t?.text ?? "", t?.id ?? null, quiet);
+    d.picking = false;
+    onstart({ minutes: d.len, breakMin: d.brk, task: d.text.trim(), todoId: d.todoId, quiet: d.quiet, icon: d.icon, color: d.color });
+  }
+  function key(e: KeyboardEvent) {
+    const own = /^(BUTTON|SELECT)$/.test((e.target as HTMLElement).tagName);
+    if (e.key === "Enter" && !own) {
+      e.preventDefault();
+      if (d.picking) d.picking = false;
+      else start();
+    }
+    if (e.key === "Escape" && d.picking) {
+      // One step back, not the whole notch.
+      e.stopPropagation();
+      d.picking = false;
+    }
   }
 </script>
 
-<div class="focus">
-  <div class="fring" style:--fp={done}>
-    <canvas bind:this={cv} class:off={buddy !== "glow"}></canvas>
-    {#if buddy === "vinyl"}
-      <span class="disc vinyl" aria-hidden="true"><span class="label"></span><span class="eyes"><i></i><i></i></span></span>
-    {:else if buddy === "none"}
-      <span class="disc cov" aria-hidden="true">{#if cover}<img src={cover} alt="" draggable="false" />{/if}</span>
-    {/if}
-    <div class="ftime">{clock(left)}</div>
+<div class="focus" class:on={f} style:--k={look.color}>
+  <div>
+    {#if !f}<Dial value={d.mins} max={d.max} onset={(v) => d.set(v)} />{/if}
+    <div class="ring" class:off={!f}>
+      <svg viewBox="0 0 176 176" aria-hidden="true">
+        <circle class="bed" cx="88" cy="88" r="80" />
+        {#if share > 0}<circle class="arc" cx="88" cy="88" r="80" pathLength="1" stroke-dasharray="{share.toFixed(4)} 2" />{/if}
+      </svg>
+      <canvas bind:this={cv} class:off={buddy !== "glow"}></canvas>
+      {#if buddy === "vinyl"}
+        <span class="disc vinyl" aria-hidden="true"><span class="label"></span><span class="eyes"><i></i><i></i></span></span>
+      {:else if buddy === "none"}
+        <span class="disc cov" aria-hidden="true">{#if cover}<img src={cover} alt="" draggable="false" />{/if}</span>
+      {/if}
+      <div class="time" role="timer">{left(rest)}</div>
+    </div>
   </div>
   {#if f}
-    <div class="frun">
-      <p>{f.phase === "break" ? "Break · stretch a little" : "Focusing"}</p>
-      <h3>{f.task || "Just focus"}</h3>
+    <div class="run">
+      <div class="who">
+        <Badge r={look} size={42} />
+        <div>
+          <h3>{resting ? "Break" : f.task || "Just focus"}</h3>
+          <p>{resting ? "Over" : "Break"} at {timeOf(f.endsMs)}</p>
+        </div>
+      </div>
       <p>
-        {f.phase === "break"
-          ? "Reminders get through on the break"
+        {resting
+          ? "Stretch a little. Reminders get through now."
           : f.quiet
-            ? "Quiet: reminders wait until you're done (alarms still ring)"
-            : "Reminders get through"}
+            ? "Reminders wait. Alarms and countdowns still ring."
+            : "Reminders get through."}
       </p>
-      <div class="row">
-        {#if f.phase === "focus"}
-          <button class="ghost" onclick={() => planner.breakNow()}>Take the break now</button>
+      <div class="acts">
+        {#if resting}
+          <button class="main" onclick={() => planner.backToFocus()}>Back to focus</button>
         {:else}
-          <button class="start" onclick={() => planner.backToFocus()}>Back to focus</button>
+          <button onclick={() => planner.breakNow()}>Take the break now</button>
         {/if}
-        <button class="ghost" onclick={() => planner.stopFocus()}>{f.phase === "break" ? "End session" : "Stop"}</button>
+        <button onclick={() => planner.moreFocus(5)}>+5 min</button>
+        <button onclick={() => planner.stopFocus()}>{resting ? "End" : "Stop"}</button>
       </div>
     </div>
   {:else}
-    <div class="fopts">
-      <div class="frow">
-        <span>Length</span>
-        <Minutes presets={[15, 25, 50]} max={180} label="Length" bind:value={len} />
+    <!-- svelte-ignore a11y_no_static_element_interactions -->
+    <div class="nform" class:picking={d.picking} onkeydown={key}>
+      <div class="name">
+        <button class="tile" aria-label="Icon and color" aria-expanded={d.picking} onclick={() => (d.picking = !d.picking)}>
+          {#key d.auto ? d.icon : ""}<span class="turn"><Badge r={d} size={42} /></span>{/key}
+        </button>
+        <input
+          placeholder="What are you working on?"
+          maxlength="200"
+          autocomplete="off"
+          aria-label="What are you working on?"
+          value={d.text}
+          oninput={(e) => d.type(e.currentTarget.value)}
+        />
+        {#if planner.open.length}
+          <label class="todo">
+            To-do
+            <select
+              aria-label="Pick from your to-do list"
+              value={String(d.todoId ?? "")}
+              onchange={(e) => d.choose(planner.open.find((t) => String(t.id) === e.currentTarget.value) ?? null)}
+            >
+              <option value="">Just focus</option>
+              {#each planner.open as t (t.id)}<option value={String(t.id)}>{t.text}</option>{/each}
+            </select>
+          </label>
+        {/if}
       </div>
-      <div class="frow">
-        <span>Break</span>
-        <Minutes presets={[5, 10, 15]} max={60} label="Break" bind:value={brk} />
-      </div>
-      <div class="frow">
-        <span>Task</span>
-        <select bind:value={pick} aria-label="Task">
-          <option value="">Just focus</option>
-          {#each planner.open as t (t.id)}<option value={String(t.id)}>{t.text}</option>{/each}
-        </select>
-      </div>
-      <label class="ftog"><input type="checkbox" bind:checked={quiet} /> Quiet: hold reminders until I'm done</label>
-      <div class="row"><button class="start" onclick={start}>Start focus</button></div>
+      {#if d.picking}
+        <Picker {d} />
+        <div class="foot">
+          <span class="sp"></span>
+          <button class="y" onclick={() => (d.picking = false)}>Done</button>
+        </div>
+      {:else}
+        <div class="seg" role="radiogroup" aria-label="What to set">
+          <button role="radio" aria-checked={d.part === "focus"} onclick={() => (d.part = "focus")}>Focus {d.len} min</button>
+          <button role="radio" aria-checked={d.part === "break"} onclick={() => (d.part = "break")}>Break {d.brk} min</button>
+        </div>
+        <div class="when">
+          <div class="drums">
+            {#if d.part === "focus"}
+              <Drum label="Hours" n={4} top={3} show={String} value={Math.floor(d.len / 60)} onset={(v) => d.set(v * 60 + (d.len % 60))} />
+              <span class="un">h</span>
+              <Drum label="Minutes" n={60} top={59} show={two} value={d.len % 60} onset={(v) => d.set(Math.floor(d.len / 60) * 60 + v)} />
+            {:else}
+              <Drum label="Break minutes" n={61} top={60} show={two} value={d.brk} onset={(v) => d.set(v)} />
+            {/if}
+            <span class="un">min</span>
+          </div>
+          <div class="say" aria-live="polite">
+            {#if d.part === "focus"}
+              <b>{timeOf(now + d.len * MIN)}</b>That's when your break starts
+            {:else}
+              <b>{timeOf(now + (d.len + d.brk) * MIN)}</b>That's when the break is over
+            {/if}
+          </div>
+        </div>
+        <div class="chips">
+          {#each d.part === "focus" ? [15, 25, 50, 90] : [5, 10, 15, 20] as n (n)}
+            <button aria-pressed={d.mins === n} onclick={() => d.set(n)}>{n} min</button>
+          {/each}
+        </div>
+        <div class="foot">
+          <button class="sw" role="switch" aria-checked={d.quiet} title="Alarms and countdowns still ring" onclick={() => (d.quiet = !d.quiet)}><i></i>Hold my reminders</button>
+          <span class="sp"></span>
+          <button class="y" onclick={start}>Start focus</button>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>
@@ -101,38 +181,50 @@
 <style>
   .focus {
     display: grid;
-    grid-template-columns: 150px 1fr;
-    gap: 20px;
-    align-items: center;
+    grid-template-columns: 196px 1fr;
+    gap: 18px;
+  }
+  .focus > * {
+    min-width: 0;
+  }
+  .on {
     height: 100%;
+    align-items: center;
   }
-  .fring {
+  .ring {
     position: relative;
-    width: 150px;
-    height: 150px;
-    border-radius: 50%;
-    background: conic-gradient(from -90deg, var(--c3), var(--c1) calc(var(--fp, 0) * 1%), rgba(255, 255, 255, 0.07) 0);
+    width: 176px;
+    height: 176px;
+    margin: 0 auto;
   }
-  .fring::before {
-    content: "";
-    position: absolute;
-    inset: 5px;
-    border-radius: 50%;
-    background: radial-gradient(circle at 50% 40%, #16121f, #07060b 70%);
+  .off {
+    display: none;
   }
-  .fring canvas {
+  .ring svg,
+  .ring canvas {
     position: absolute;
     inset: 0;
     width: 100%;
     height: 100%;
   }
-  .fring canvas.off {
-    display: none;
+  circle {
+    fill: none;
+    stroke-width: 12;
+  }
+  .bed {
+    fill: rgba(255, 255, 255, 0.05);
+    stroke: color-mix(in oklab, var(--k) 20%, transparent);
+  }
+  .arc {
+    stroke: var(--k);
+    stroke-linecap: round;
+    transform: rotate(-90deg);
+    transform-origin: center;
   }
   .disc {
     position: absolute;
     left: 50%;
-    top: 18px;
+    top: 34px;
     width: 76px;
     height: 76px;
     margin-left: -38px;
@@ -175,81 +267,88 @@
     object-fit: cover;
     display: block;
   }
-  .ftime {
+  .time {
     position: absolute;
     left: 0;
     right: 0;
-    bottom: 20px;
+    bottom: 32px;
     text-align: center;
-    font: 600 17px "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    font: 600 22px "Segoe UI Variable Display", "Segoe UI", sans-serif;
     font-variant-numeric: tabular-nums;
   }
-  .fopts {
+  .run {
     display: grid;
-    gap: 10px;
-    font-size: 12.5px;
+    gap: 12px;
   }
-  .frow {
-    display: grid;
-    grid-template-columns: 46px 1fr;
-    align-items: center;
-    gap: 8px;
-  }
-  .frow > span {
-    color: var(--mute);
-  }
-  select {
-    background: rgba(255, 255, 255, 0.06);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: var(--ink);
-    border-radius: 8px;
-    padding: 4px 8px;
-    font: inherit;
-    font-size: 12.5px;
-    max-width: 100%;
-  }
-  select option {
-    background: #15131c;
-  }
-  .ftog {
+  .who {
     display: flex;
-    gap: 8px;
     align-items: center;
-    color: var(--mute);
-    font-size: 12px;
+    gap: 12px;
   }
-  .row {
-    display: flex;
-    gap: 8px;
-  }
-  .start {
-    border-radius: 99px;
-    padding: 7px 18px;
-    background: rgba(255, 255, 255, 0.92);
-    color: #0b0a10;
-    font-weight: 600;
-  }
-  .frun {
-    display: grid;
-    gap: 6px;
+  .who > div {
     min-width: 0;
   }
-  .frun h3 {
+  h3 {
     margin: 0;
-    font: 600 16px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif;
+    font: 600 18px/1.3 "Segoe UI Variable Display", "Segoe UI", sans-serif;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  .frun p {
+  .run p {
     margin: 0;
+    font-size: 12.5px;
     color: var(--mute);
+  }
+  .acts {
+    display: flex;
+    gap: 6px;
+  }
+  .acts button {
+    padding: 7px 14px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.1);
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .acts button:hover {
+    background: rgba(255, 255, 255, 0.18);
+  }
+  .acts .main {
+    background: var(--k);
+    color: #14101a;
+    font-weight: 650;
+  }
+  /* The whole pill opens the list; the select itself isn't seen. */
+  .todo {
+    position: relative;
+    flex: none;
+    padding: 5px 12px;
+    border-radius: 99px;
+    background: rgba(255, 255, 255, 0.12);
     font-size: 12.5px;
   }
-  .ghost {
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 99px;
-    padding: 6px 14px;
-    font-size: 12.5px;
+  .todo:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+  .todo:focus-within {
+    outline: 2px solid #fff;
+    outline-offset: 1px;
+  }
+  select {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    opacity: 0;
+    font: inherit;
+    cursor: pointer;
+  }
+  option {
+    background: #15131c;
+    color: #f4f1fb;
+  }
+  .acts button:focus-visible {
+    outline: 2px solid #fff;
+    outline-offset: 2px;
   }
 </style>

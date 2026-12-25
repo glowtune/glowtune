@@ -247,11 +247,7 @@ fn apply(app: &AppHandle, on: bool, by_hand: bool) {
     if let Some(gate) = app.try_state::<crate::lyrics_gate::LyricsGate>() {
         gate.changed();
     }
-    if let Ok(item) = TRAY_ITEM.lock()
-        && let Some(item) = item.as_ref()
-    {
-        let _ = item.set_checked(on);
-    }
+    let _ = crate::tick(&TRAY_ITEM, on);
     let _ = app.emit("game-mode", on);
     if by_hand {
         let text = if on {

@@ -261,6 +261,8 @@
 
 <main
   class="player s-{style}"
+  class:pane={!["disc", "pill", "clear"].includes(style)}
+  style:--zoom={ZOOM[size]}
   class:alt={style !== "glass"}
   class:idle={!track}
   class:playing={np.playing}

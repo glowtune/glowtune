@@ -27,17 +27,22 @@ mod glow;
 mod hires;
 mod hotkeys;
 mod hub;
+mod kept;
+mod liquid;
 #[cfg_attr(not(windows), allow(dead_code))]
 mod local_models;
 mod lyrics_gate;
 #[cfg(windows)]
 mod lyrics_listen;
 mod lyrics_service;
+mod media_name;
 mod music_browser;
 mod native_lyrics;
 mod native_scene;
 mod notch;
+mod notch_light;
 mod osd;
+mod page_text;
 mod planner;
 mod presets;
 mod resume;
@@ -46,16 +51,20 @@ mod search;
 mod services;
 mod session_window;
 mod settings;
+mod shelf;
+mod shuffle;
 mod sleep;
 mod sound;
 mod spotify_lyrics;
 mod stage;
 mod stats;
 mod store;
+mod support;
 mod taskbar;
 mod theme_service;
 #[cfg(windows)]
 mod thumbbar;
+mod trouble;
 mod typing;
 mod update;
 #[cfg(windows)]
@@ -132,17 +141,7 @@ fn shape_player(w: &tauri::WebviewWindow, style: &str, size: &str) -> tauri::Res
             bottom - outer.height as i32,
         ))?;
     }
-    if player_shaped(style) {
-        w.set_effects(None)?;
-        w.set_shadow(false)?;
-    } else {
-        w.set_effects(WindowEffectsConfig {
-            effects: vec![Effect::Acrylic],
-            ..Default::default()
-        })?;
-        w.set_shadow(true)?;
-    }
-    Ok(())
+    liquid::dress(w)
 }
 const LYRICS_SIZE: (f64, f64) = (1200.0, 260.0);
 /// Smallest and largest desktop lyrics box (logical px).
@@ -202,6 +201,10 @@ fn open_support(to: String) -> Result<(), String> {
         "rate" => "ms-windows-store://review/?ProductId=9NGDWTHP2QGW",
         // Glowtune's Discord server (an invite that never expires).
         "discord" => "https://discord.gg/j6sxamF2ds",
+        "instagram" => "https://www.instagram.com/glowtune.glow",
+        // The support card's two buttons.
+        "kofi" => "https://ko-fi.com/glowtune",
+        "star" => "https://github.com/glowtune/glowtune",
         _ => return Err("unknown link".into()),
     };
     std::process::Command::new("rundll32")
@@ -283,12 +286,15 @@ fn keep_owned(mut new: Settings, current: &Settings) -> Settings {
     // Per-screen looks have their own commands (`screens`).
     new.stage_each_screen = current.stage_each_screen;
     new.screen_looks.clone_from(&current.screen_looks);
+    new.wall_looks.clone_from(&current.wall_looks);
+    new.wall_look.clone_from(&current.wall_look);
     new.hotkey_extras.clone_from(&current.hotkey_extras);
     new.skipped_update.clone_from(&current.skipped_update);
     new.hints_seen.clone_from(&current.hints_seen);
     new.last_seen_version.clone_from(&current.last_seen_version);
     new.discord_switched_on = current.discord_switched_on;
     new.intro_seen = current.intro_seen;
+    new.support_off = current.support_off;
     // The watched server has its own command (`agent_server_set`).
     new.agent_server.clone_from(&current.agent_server);
     new.agent_server_on = current.agent_server_on;
@@ -348,12 +354,13 @@ fn list_monitors(app: AppHandle, shared: State<'_, Arc<Shared>>) -> Vec<MonitorV
             .collect();
     }
     let s = current_settings(&app);
+    let looks = screens::looks(&s, screens::in_wallpaper(&s));
     monitors
         .into_iter()
         .map(|m| {
             let rect = [m.position.0, m.position.1, m.size.0 as i32, m.size.1 as i32];
             MonitorView {
-                look: screens::find(&s.screen_looks, &m.name, rect).map(|l| l.screen.clone()),
+                look: screens::find(looks, &m.name, rect).map(|l| l.screen.clone()),
                 name: m.name,
                 primary: m.primary,
                 width: m.size.0,
@@ -819,6 +826,12 @@ async fn stage_arranged(app: AppHandle, window: tauri::WebviewWindow) -> Result<
     stage::arranged(&app, Some(window.label())).map_err(|e| e.to_string())
 }
 
+/// The scene page's background is "None" (or no longer): see `stage::set_clear`.
+#[tauri::command]
+async fn stage_clear(window: tauri::WebviewWindow, on: bool) -> Result<(), String> {
+    stage::set_clear(&window, on).map_err(|e| e.to_string())
+}
+
 /// Snapshot after the scene installs listeners, so initial cover events cannot be missed.
 #[tauri::command]
 async fn get_stage_state(window: tauri::WebviewWindow) -> Result<(bool, bool), String> {
@@ -880,6 +893,7 @@ fn screen_glow(app: &AppHandle, s: &Settings) -> Vec<hub::ScreenGlow> {
     if !s.stage_each_screen {
         return Vec::new();
     }
+    let looks = screens::looks(s, screens::in_wallpaper(s));
     app.available_monitors()
         .unwrap_or_default()
         .into_iter()
@@ -887,7 +901,7 @@ fn screen_glow(app: &AppHandle, s: &Settings) -> Vec<hub::ScreenGlow> {
             let (p, z) = (*m.position(), *m.size());
             let rect = [p.x, p.y, z.width as i32, z.height as i32];
             let name = m.name()?.clone();
-            let look = screens::find(&s.screen_looks, &name, rect)?;
+            let look = screens::find(looks, &name, rect)?;
             let own = (!look.artwork_colors).then(|| {
                 look.custom_colors
                     .iter()
@@ -911,10 +925,23 @@ fn set_glow_colors(app: &AppHandle, s: &Settings) {
                 .collect()
         });
     }
+    // Before the lock: asking for the screens waits for the main thread, which
+    // may be waiting for this lock (both stood still for good).
+    let glow = screen_glow(app, s);
     if let Ok(mut g) = shared.screen_glow.lock() {
-        *g = screen_glow(app, s);
+        *g = glow;
     }
     shared.refresh_glow_palette();
+}
+
+/// Ticks a tray item. Not while its lock is held: ticking waits for the main
+/// thread, which may be saving settings too and want the same lock.
+pub(crate) fn tick(
+    item: &Mutex<Option<tauri::menu::CheckMenuItem<tauri::Wry>>>,
+    on: bool,
+) -> tauri::Result<()> {
+    let item = item.lock().ok().and_then(|i| i.clone());
+    item.map_or(Ok(()), |i| i.set_checked(on))
 }
 
 /// Pushes settings to the glow and the windows.
@@ -931,11 +958,9 @@ fn apply_settings(app: &AppHandle, s: &Settings) -> tauri::Result<()> {
         ));
     }
     set_lyrics_visible(app, s.lyrics_on_desktop)?;
-    if let Ok(item) = app.state::<AppSettings>().lyrics_item.lock()
-        && let Some(item) = item.as_ref()
-    {
-        item.set_checked(s.lyrics_on_desktop)?;
-    }
+    tick(&app.state::<AppSettings>().lyrics_item, s.lyrics_on_desktop)?;
+    // Before the player takes its shape: it asks what it is made of.
+    liquid::apply(app, s);
     if let Some(w) = app.get_webview_window(PLAYER) {
         w.set_always_on_top(s.player_on_top)?;
         shape_player(&w, &s.player_style, &s.player_size)?;
@@ -943,16 +968,8 @@ fn apply_settings(app: &AppHandle, s: &Settings) -> tauri::Result<()> {
     taskbar::apply(app, &s.taskbar_player)?;
     notch::apply(app, s);
     desk::apply(app, s);
-    if let Ok(item) = app.state::<AppSettings>().desk_item.lock()
-        && let Some(item) = item.as_ref()
-    {
-        item.set_checked(s.desk_glow)?;
-    }
-    if let Ok(item) = app.state::<AppSettings>().notch_item.lock()
-        && let Some(item) = item.as_ref()
-    {
-        item.set_checked(s.notch_enabled)?;
-    }
+    tick(&app.state::<AppSettings>().desk_item, s.desk_glow)?;
+    tick(&app.state::<AppSettings>().notch_item, s.notch_enabled)?;
     hotkeys::set_enabled(app, s.hotkeys, &s.hotkey_extras);
     // "Turn on game mode by itself" may have changed.
     if let Some(g) = app.try_state::<game_mode::GameMode>() {
@@ -966,11 +983,7 @@ fn apply_settings(app: &AppHandle, s: &Settings) -> tauri::Result<()> {
     } else {
         stage::hide(app)?;
     }
-    if let Ok(item) = app.state::<AppSettings>().stage_item.lock()
-        && let Some(item) = item.as_ref()
-    {
-        item.set_checked(s.stage_enabled)?;
-    }
+    tick(&app.state::<AppSettings>().stage_item, s.stage_enabled)?;
     if let Some(g) = app.try_state::<lyrics_gate::LyricsGate>() {
         g.changed();
     }
@@ -1043,8 +1056,8 @@ fn show_settings_tab(app: &AppHandle, tab: &str) -> tauri::Result<()> {
         effects: vec![Effect::Acrylic],
         ..Default::default()
     })
-    .build()?;
-    Ok(())
+    .build()
+    .and_then(|w| liquid::dress(&w))
 }
 
 /// Lyrics for the current track.
@@ -1252,10 +1265,7 @@ fn show_player(app: &AppHandle) -> tauri::Result<()> {
             ..Default::default()
         });
     let window = builder.build()?;
-    if player_shaped(&style) {
-        window.set_effects(None)?;
-        window.set_shadow(false)?;
-    }
+    liquid::dress(&window)?;
     // Bottom-right of the primary screen, just above the taskbar. Set after
     // creation in physical pixels (the builder's logical position was ignored
     // with a second monitor at negative coordinates).
@@ -1641,8 +1651,12 @@ fn art_response(
     }
 }
 
+/// Started with this, our exe is only the song listener.
+pub const MEDIA_ARG: &str = "--media";
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    trouble::watch_panics();
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -1665,6 +1679,7 @@ pub fn run() {
             art_response(ctx.app_handle(), &request)
         })
         .invoke_handler(tauri::generate_handler![
+            shuffle::shuffle_roll,
             welcome::open_welcome,
             welcome::finish_welcome,
             discord_ready,
@@ -1672,7 +1687,9 @@ pub fn run() {
             resume::resume_last,
             game_mode::game_mode,
             game_mode::set_game_mode,
+            liquid::window_look,
             notch::notch_rect,
+            notch::notch_cursor,
             notch::notch_idle,
             desk::desk_rect,
             desk::desk_grab,
@@ -1688,6 +1705,7 @@ pub fn run() {
             notch::notch_menu,
             notch::notch_keyboard,
             notch::notch_sound,
+            notch::notch_play,
             notch::notch_sound_level,
             notch_duck,
             planner::planner_get,
@@ -1695,12 +1713,15 @@ pub fn run() {
             planner::todo_set,
             planner::todo_remove,
             planner::todo_clear_done,
-            planner::reminder_add,
+            planner::reminder_save,
+            planner::reminder_pause,
+            planner::reminder_more,
             planner::reminder_remove,
             planner::alert_answer,
             planner::focus_start,
             planner::focus_stop,
             planner::focus_break_now,
+            planner::focus_more,
             planner::focus_back,
             agents::agents_get,
             agents::agent_ack,
@@ -1721,6 +1742,16 @@ pub fn run() {
             drop_ask::drop_ask_stop,
             drop_ask::drop_reveal,
             drop_ask::drop_note,
+            shelf::shelf_list,
+            shelf::shelf_add,
+            shelf::shelf_keep_picture,
+            shelf::shelf_keep_link,
+            shelf::shelf_keep_text,
+            shelf::shelf_remove,
+            shelf::shelf_open,
+            shelf::shelf_picture,
+            shelf::shelf_copy,
+            shelf::shelf_drag,
             notch_action,
             welcome::welcome_sound,
             get_state,
@@ -1749,6 +1780,7 @@ pub fn run() {
             stage_fullscreen,
             stage_arrange,
             stage_arranged,
+            stage_clear,
             get_stage_state,
             search_catalog,
             music_browser::get_music_library,
@@ -1763,6 +1795,8 @@ pub fn run() {
             presets::apply_scene_preset,
             screens::set_each_screen,
             screens::set_screen_look,
+            screens::set_wall_look,
+            screens::start_wall_look,
             screens::screen_look_everywhere,
             glow::want_kicks,
             open_support,
@@ -1775,6 +1809,8 @@ pub fn run() {
             update::update_details,
             update::whats_new,
             update::close_whats_new,
+            support::close_support,
+            support::support_never,
             hotkeys::hotkey_list,
             hotkeys::hotkey_set,
             hotkeys::hotkey_hold,
@@ -1808,6 +1844,7 @@ pub fn run() {
             export_theme
         ])
         .setup(|app| {
+            trouble::keep_in(app.path().app_log_dir()?);
             app.manage(store::Store::default());
             app.manage(taskbar::TaskbarState::default());
             app.manage(sleep::SleepTimer::default());
@@ -1879,6 +1916,7 @@ pub fn run() {
             app.manage(shared);
             let lyrics_on = settings.lyrics_on_desktop;
             let stage_on = (settings.stage_enabled, settings.stage_monitor.clone());
+            app.manage(liquid::Liquid::new(&settings));
             app.manage(AppSettings {
                 path,
                 current: Mutex::new(settings),
@@ -1890,6 +1928,10 @@ pub fn run() {
             build_tray(app.handle())?;
             notch::start(app.handle());
             desk::start(app.handle());
+            app.manage(shelf::Shelf::load(
+                app.path().app_config_dir()?.join("shelf.json"),
+                app.path().app_local_data_dir()?.join("kept"),
+            ));
             planner::start(app.handle(), app.path().app_config_dir()?);
             agents::start(app.handle());
             agent_remote::start(app.handle());
@@ -1904,6 +1946,7 @@ pub fn run() {
             update::start(app.handle());
             update::whats_new_on_start(app.handle(), had_settings);
             welcome::on_start(app.handle());
+            support::on_start(app.handle(), had_settings);
             show_player(app.handle())?;
             let taskbar_side = app
                 .state::<AppSettings>()
@@ -2000,11 +2043,19 @@ mod tests {
                 stage_wallpaper: "ascii".into(),
                 ..Default::default()
             }],
+            wall_looks: vec![screens::ScreenLook {
+                screen: "D1".into(),
+                stage_wallpaper: "silk".into(),
+                ..Default::default()
+            }],
+            wall_look: Some(Default::default()),
             ..Default::default()
         };
         let kept = keep_owned(Settings::default(), &current);
         assert!(kept.stage_each_screen);
         assert_eq!(kept.screen_looks, current.screen_looks);
+        assert_eq!(kept.wall_looks, current.wall_looks);
+        assert_eq!(kept.wall_look, current.wall_look);
     }
 
     #[test]

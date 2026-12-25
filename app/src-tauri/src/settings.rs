@@ -52,6 +52,12 @@ pub struct Settings {
     pub player_on_top: bool,
     /// The taskbar player: "off", "left" or "right" end of the taskbar.
     pub taskbar_player: String,
+    /// What the app's windows are made of (see `liquid`): "blur" or "liquid".
+    pub window_look: String,
+    /// Liquid glass: 0 (nearly solid) to 1 (clear).
+    pub glass_see: f64,
+    /// Liquid glass: "none" or "album" (tinted with the song's colours).
+    pub glass_tint: String,
     /// The notch at the top of the main screen (see `notch`). On by default.
     pub notch_enabled: bool,
     /// "notch" (joined to the top edge) or "island" (floating just below it).
@@ -62,6 +68,15 @@ pub struct Settings {
     /// Who sits in the notch: "glow" (the little character), "vinyl" (a
     /// record with a face) or "none" (just the cover).
     pub notch_buddy: String,
+    /// What a reminder sounds like when its time is up: "rise", "woody" or
+    /// "bowl" (made by the notch's page, `planner.svelte.ts`).
+    pub notch_sound: String,
+    /// The light along the top of the screen when an AI agent starts, needs you
+    /// or is done, or a reminder's time is up (in its color): "wave" (with a wave over the screen), "edge" or "off".
+    pub notch_light: String,
+    /// What the notch is made of while it's open: "black", "melt" (black up
+    /// top, melting into glass) or "liquid" (all glass). Closed it's black.
+    pub notch_finish: String,
     /// A ding when an AI agent (Claude Code) finishes its turn.
     pub agent_ding: bool,
     /// Glow floats on the desktop too (see `desk`). Off by default.
@@ -124,6 +139,8 @@ pub struct Settings {
     pub stage_art_style: String,
     /// Dock look: bar, pill, islands, line.
     pub stage_dock_style: String,
+    /// Shuffle: per section, the looks in the rotation and whether a new song rolls one.
+    pub shuffle: crate::shuffle::Shuffle,
     /// Show the dock (controls + search) at the bottom of the scene.
     pub stage_dock: bool,
     /// Each screen its own scene look (`screen_looks`); off = the same look
@@ -133,6 +150,11 @@ pub struct Settings {
     /// so turning it back on brings them back. Changed only through the
     /// `screens` commands (see `keep_owned`).
     pub screen_looks: Vec<crate::screens::ScreenLook>,
+    /// The same for the scene as your wallpaper: the two places never share.
+    pub wall_looks: Vec<crate::screens::ScreenLook>,
+    /// The wallpaper's look when every screen shows the same one (its colours
+    /// are the shared ones). None until it first shows.
+    pub wall_look: Option<crate::screens::ScreenLook>,
     /// Colors come from the album art (true) or from `custom_colors`.
     pub artwork_colors: bool,
     /// 1–3 hex colors used everywhere (glow, scene, player) when `artwork_colors` is off.
@@ -215,6 +237,9 @@ pub struct Settings {
     /// instead. Set by Rust only.
     #[serde(default = "intro_unknown")]
     pub intro_seen: Option<bool>,
+    /// "Don't show this again" on the support card (see `support`). Set by
+    /// Rust only.
+    pub support_off: bool,
 }
 
 /// `intro_seen` missing from a settings file: written before the intro existed.
@@ -245,10 +270,16 @@ impl Default for Settings {
             player_style: "glass".to_string(),
             player_size: "m".to_string(),
             taskbar_player: "off".to_string(),
+            window_look: "blur".to_string(),
+            glass_see: 0.55,
+            glass_tint: "none".to_string(),
             notch_enabled: true,
             notch_shape: "notch".to_string(),
             notch_open_on: "pause".to_string(),
             notch_buddy: "glow".to_string(),
+            notch_sound: "rise".to_string(),
+            notch_light: "wave".to_string(),
+            notch_finish: "melt".to_string(),
             agent_ding: true,
             desk_glow: false,
             typing_pace: false,
@@ -277,9 +308,12 @@ impl Default for Settings {
             stage_wallpaper: "art".to_string(),
             stage_art_style: "tilt".to_string(),
             stage_dock_style: "bar".to_string(),
+            shuffle: crate::shuffle::Shuffle::default(),
             stage_dock: true,
             stage_each_screen: false,
             screen_looks: Vec::new(),
+            wall_looks: Vec::new(),
+            wall_look: None,
             artwork_colors: true,
             custom_colors: vec!["#ff3da6".to_string(), "#3d7bff".to_string()],
             sound_effects: None,
@@ -307,6 +341,7 @@ impl Default for Settings {
             hints_seen: Vec::new(),
             last_seen_version: String::new(),
             discord_switched_on: true,
+            support_off: false,
         }
     }
 }
@@ -335,22 +370,36 @@ pub fn lyrics_style_ok(v: &str) -> bool {
             | "poster"
             | "messages"
             | "spark"
+            | "graph"
+            | "chrome"
+            | "editor"
+            | "spiral"
     )
 }
 
 pub fn clock_style_ok(v: &str) -> bool {
-    matches!(v, "outline" | "solid" | "minimal")
+    matches!(
+        v,
+        "outline" | "solid" | "minimal" | "flip" | "dial" | "ring"
+    )
 }
 
 pub fn art_style_ok(v: &str) -> bool {
-    matches!(v, "tilt" | "print" | "vinyl" | "glow")
+    matches!(
+        v,
+        "tilt" | "print" | "vinyl" | "glow" | "cassette" | "cd" | "polaroid" | "stack"
+    )
 }
 
 pub fn dock_style_ok(v: &str) -> bool {
-    matches!(v, "bar" | "pill" | "islands" | "line")
+    matches!(
+        v,
+        "bar" | "pill" | "islands" | "line" | "orb" | "ticker" | "wave"
+    )
 }
 
-/// Scene backgrounds.
+/// Scene backgrounds. ("none" = the user's own wallpaper shows; only as the
+/// wallpaper: behind the windows the page draws the album art instead.)
 pub fn wallpaper_ok(v: &str) -> bool {
     matches!(
         v,
@@ -366,6 +415,8 @@ pub fn wallpaper_ok(v: &str) -> bool {
             | "living"
             | "aurora"
             | "ascii"
+            | "caustics"
+            | "none"
     )
 }
 
@@ -480,6 +531,25 @@ impl Settings {
         if !matches!(self.notch_open_on.as_str(), "pause" | "click") {
             self.notch_open_on = "pause".to_string();
         }
+        if !matches!(self.window_look.as_str(), "blur" | "liquid") {
+            self.window_look = "blur".to_string();
+        }
+        if !self.glass_see.is_finite() {
+            self.glass_see = 0.55;
+        }
+        self.glass_see = self.glass_see.clamp(0.0, 1.0);
+        if !matches!(self.glass_tint.as_str(), "none" | "album") {
+            self.glass_tint = "none".to_string();
+        }
+        if !matches!(self.notch_finish.as_str(), "black" | "melt" | "liquid") {
+            self.notch_finish = "melt".to_string();
+        }
+        if !matches!(self.notch_sound.as_str(), "rise" | "woody" | "bowl") {
+            self.notch_sound = "rise".to_string();
+        }
+        if !matches!(self.notch_light.as_str(), "wave" | "edge" | "off") {
+            self.notch_light = "wave".to_string();
+        }
         if !matches!(self.notch_buddy.as_str(), "glow" | "vinyl" | "none") {
             self.notch_buddy = "glow".to_string();
         }
@@ -498,8 +568,12 @@ impl Settings {
         if !wallpaper_ok(&self.stage_wallpaper) {
             self.stage_wallpaper = "art".to_string();
         }
+        self.shuffle.sanitize();
         fix_colors(&mut self.custom_colors);
         crate::screens::sanitize(&mut self.screen_looks);
+        crate::screens::sanitize(&mut self.wall_looks);
+        crate::screens::sanitize_wall(&mut self.wall_look);
+        crate::screens::bring_up_to_date(&mut self);
         // The old single switch: on meant "equalizer on, blend as chosen",
         // off meant neither.
         if let Some(on) = self.sound_effects.take() {

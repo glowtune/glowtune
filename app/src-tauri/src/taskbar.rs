@@ -133,7 +133,7 @@ fn start(app: &AppHandle, w: &tauri::WebviewWindow) {
     let Ok(hwnd) = w.hwnd() else { return };
     let hwnd = hwnd.0 as isize;
     // The glow stays just under the strip, not over it.
-    overlay::keep_below(Some(hwnd));
+    overlay::keep_below(overlay::Front::Taskbar, Some(hwnd));
     let _ = std::thread::Builder::new()
         .name("glowtune-taskbar".into())
         .spawn(move || {
@@ -156,7 +156,7 @@ fn stop(app: &AppHandle) {
     if let Some(state) = app.try_state::<TaskbarState>() {
         state.shown.store(false, Ordering::SeqCst);
     }
-    overlay::keep_below(None);
+    overlay::keep_below(overlay::Front::Taskbar, None);
 }
 
 /// Shows `w` topmost without activating it (a game in front keeps focus).
@@ -207,9 +207,6 @@ fn covered(hwnd: isize) -> bool {
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromWindow,
     };
-    let Some(origin) = overlay::fullscreen_screen() else {
-        return false;
-    };
     // SAFETY: read-only monitor queries for our own window handle.
     unsafe {
         let monitor = MonitorFromWindow(HWND(hwnd as *mut _), MONITOR_DEFAULTTONEAREST);
@@ -218,7 +215,7 @@ fn covered(hwnd: isize) -> bool {
             ..Default::default()
         };
         GetMonitorInfoW(monitor, &mut info).as_bool()
-            && (info.rcMonitor.left, info.rcMonitor.top) == origin
+            && overlay::screen_covered((info.rcMonitor.left, info.rcMonitor.top))
     }
 }
 

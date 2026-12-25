@@ -388,7 +388,7 @@ fn session(app: &AppHandle, state: &DeskState) -> tauri::Result<()> {
                 .ok()
                 .flatten()
                 .map(|m| (m.position().x, m.position().y));
-            fullscreen = screen.is_some() && overlay::fullscreen_screen() == screen;
+            fullscreen = screen.is_some_and(overlay::screen_covered);
             if pace {
                 let k = (crate::typing::presses(2), crate::typing::presses(8));
                 if k != keys {

@@ -47,6 +47,15 @@
   //   spark    a thread of light through space, the lines hanging on it; a
   //            spark races along it and each line forms where it lands
   //            (SparkLyrics.svelte)
+  //   graph    the song as one long graph: big words on a wandering line,
+  //            small ones hanging off them, each line growing out of the
+  //            last word (GraphLyrics.svelte)
+  //   chrome   the line in polished metal letters, light sliding
+  //            over them (ChromeLyrics.svelte)
+  //   editor   each line typed as code by a cursor with the artist's name
+  //            (EditorLyrics.svelte)
+  //   spiral   the song as one line of type on a spiral; the sung words pass
+  //            along the bottom (SpiralLyrics.svelte)
   // Shards, Code and Melt show the next line waiting underneath.
   //
   // Word timing: LRCLIB gives one time per line, so a line's time is spread
@@ -65,6 +74,10 @@
   import PosterLyrics from "./PosterLyrics.svelte";
   import MessagesLyrics from "./MessagesLyrics.svelte";
   import SparkLyrics from "./SparkLyrics.svelte";
+  import GraphLyrics from "./GraphLyrics.svelte";
+  import ChromeLyrics from "./ChromeLyrics.svelte";
+  import EditorLyrics from "./EditorLyrics.svelte";
+  import SpiralLyrics from "./SpiralLyrics.svelte";
 
   type Style =
     | "flow"
@@ -86,7 +99,11 @@
     | "focus"
     | "poster"
     | "messages"
-    | "spark";
+    | "spark"
+    | "graph"
+    | "chrome"
+    | "editor"
+    | "spiral";
   let {
     lyr,
     style,
@@ -699,6 +716,14 @@
   <MessagesLyrics {lyr} {playing} {light} {scale} />
 {:else if style === "spark"}
   <SparkLyrics {lyr} {playing} {light} {scale} />
+{:else if style === "graph"}
+  <GraphLyrics {lyr} {playing} {light} {scale} />
+{:else if style === "chrome"}
+  <ChromeLyrics {lyr} {playing} {scale} />
+{:else if style === "editor"}
+  <EditorLyrics {lyr} {playing} {light} {scale} />
+{:else if style === "spiral"}
+  <SpiralLyrics {lyr} {playing} {light} {scale} />
 {:else if style === "orbit"}
   <div class="orbit" class:paused={!playing} class:light bind:clientWidth={skyW} bind:clientHeight={skyH}>
     <div class="orb"></div>

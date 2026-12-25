@@ -74,6 +74,18 @@ impl Default for PresetLook {
 
 impl PresetLook {
     pub fn from_settings(s: &Settings) -> Self {
+        let wallpaper = crate::screens::in_wallpaper(s);
+        let mut shared = s.clone();
+        if wallpaper && !s.stage_each_screen {
+            // One look on every screen: the wallpaper's own, in the shared colours.
+            crate::screens::ScreenLook {
+                artwork_colors: s.artwork_colors,
+                custom_colors: s.custom_colors.clone(),
+                ..crate::screens::ScreenLook::wall(s)
+            }
+            .write_to(&mut shared);
+        }
+        let s = &shared;
         Self {
             stage_clock: s.stage_clock,
             stage_lyrics: s.stage_lyrics,
@@ -97,12 +109,24 @@ impl PresetLook {
             glow_effect: None,
             glow_particles: None,
             each_screen: Some(s.stage_each_screen),
-            screen_looks: Some(s.screen_looks.clone()),
+            // The place in use. (Shuffle isn't part of a saved look.)
+            screen_looks: Some(
+                crate::screens::looks(s, wallpaper)
+                    .iter()
+                    .map(|l| crate::screens::ScreenLook {
+                        shuffle: None,
+                        ..l.clone()
+                    })
+                    .collect(),
+            ),
         }
     }
 
-    /// Writes the look into `s`. Bad values are repaired by `Settings::sanitized`.
+    /// Writes the look into `s`, in the place the scene is in (the other place
+    /// keeps its own). Bad values are repaired by `Settings::sanitized`.
     pub fn apply_to(&self, s: &mut Settings) {
+        let wallpaper = crate::screens::in_wallpaper(s);
+        let behind = crate::screens::ScreenLook::from_settings(s, "");
         s.stage_clock = self.stage_clock;
         s.stage_lyrics = self.stage_lyrics;
         s.stage_recent = self.stage_recent;
@@ -125,7 +149,29 @@ impl PresetLook {
             s.stage_each_screen = on;
         }
         if let Some(looks) = &self.screen_looks {
-            s.screen_looks.clone_from(looks);
+            let list = crate::screens::looks_mut(s, wallpaper);
+            let before = std::mem::replace(list, looks.clone());
+            // Every screen keeps its own shuffle.
+            for l in list {
+                l.shuffle = before
+                    .iter()
+                    .find(|b| b.screen == l.screen)
+                    .and_then(|b| b.shuffle.clone());
+            }
+        }
+        if wallpaper {
+            // The shared look above was meant for the wallpaper.
+            let own = crate::screens::ScreenLook::from_settings(s, "");
+            let shuffle = crate::screens::ScreenLook::wall(s).shuffle;
+            if !s.stage_each_screen {
+                s.wall_look = Some(crate::screens::ScreenLook { shuffle, ..own });
+            }
+            crate::screens::ScreenLook {
+                artwork_colors: s.artwork_colors,
+                custom_colors: s.custom_colors.clone(),
+                ..behind
+            }
+            .write_to(s);
         }
     }
 }
@@ -350,6 +396,39 @@ mod tests {
         saved.apply_to(&mut s);
         assert!(s.stage_each_screen);
         assert_eq!(s.screen_looks.len(), 1);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_preset_changes_only_the_place_in_use() {
+        let mut s = Settings {
+            stage_wallpaper: "silk".into(),
+            ..Default::default()
+        };
+        let preset = PresetLook::from_settings(&s);
+        s.stage_wallpaper = "dots".into();
+        s.stage_layer = "wallpaper".into();
+        preset.apply_to(&mut s);
+        assert_eq!(s.stage_wallpaper, "dots");
+        assert_eq!(s.wall_look.as_ref().unwrap().stage_wallpaper, "silk");
+        assert_eq!(PresetLook::from_settings(&s), preset);
+
+        // Each screen its own: the wallpaper's list, with its own shuffle kept.
+        let screen = |wall: &str| crate::screens::ScreenLook {
+            screen: "D1".into(),
+            stage_wallpaper: wall.into(),
+            ..Default::default()
+        };
+        s.stage_each_screen = true;
+        s.screen_looks = vec![screen("frost")];
+        s.wall_looks = vec![screen("water")];
+        let preset = PresetLook::from_settings(&s);
+        s.wall_looks[0].stage_wallpaper = "ascii".into();
+        s.wall_looks[0].shuffle.as_mut().unwrap().clock.on = true;
+        preset.apply_to(&mut s);
+        assert_eq!(s.screen_looks[0].stage_wallpaper, "frost");
+        assert_eq!(s.wall_looks[0].stage_wallpaper, "water");
+        assert!(s.wall_looks[0].shuffle.as_ref().unwrap().clock.on);
     }
 
     #[test]

@@ -51,6 +51,13 @@ impl Kind {
     }
 }
 
+/// Whether a session on the notch is one of these.
+pub fn is_local(agent: &str) -> bool {
+    [Kind::Ollama, Kind::LlamaCpp]
+        .iter()
+        .any(|k| k.agent() == agent)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Runner {
     pid: u32,

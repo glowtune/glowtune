@@ -24,6 +24,8 @@ mod types;
 pub use types::*;
 
 #[cfg(windows)]
+mod apart;
+#[cfg(windows)]
 mod smtc;
 #[cfg(windows)]
 mod volume_win;
@@ -78,6 +80,26 @@ impl MediaWatcher {
         Ok((Self { _inner: inner }, rx))
     }
 
+    /// Like [`start`](Self::start), but the listener runs in a helper process: this
+    /// exe with `arg`, whose `main` must call [`serve_apart`]. A crash inside
+    /// Windows' media component then ends only the helper, and a new one takes over.
+    /// `ended` is told each time that happens, with the exit code.
+    ///
+    /// If no helper can be started (or outside Windows), it runs in this process.
+    pub fn start_apart(
+        arg: &'static str,
+        ended: impl Fn(Option<i32>) + Send + 'static,
+    ) -> Result<(Self, Receiver<MediaEvent>)> {
+        #[cfg(windows)]
+        match apart::start(arg, ended) {
+            Ok((inner, rx)) => return Ok((Self { _inner: inner }, rx)),
+            Err(e) => tracing::warn!("{e}; listening in this process"),
+        }
+        #[cfg(not(windows))]
+        let _ = (arg, ended);
+        Self::start()
+    }
+
     /// Sends a transport command (play/pause, next, seek...) to the current
     /// player. Fire-and-forget: the resulting state change arrives as events.
     pub fn control(&self, control: Control) {
@@ -108,4 +130,10 @@ impl MediaWatcher {
     pub fn start() -> Result<(Self, Receiver<MediaEvent>)> {
         Err(Error::Unsupported)
     }
+}
+
+/// The helper process of [`MediaWatcher::start_apart`]: never returns.
+#[cfg(windows)]
+pub fn serve_apart() -> ! {
+    apart::serve()
 }

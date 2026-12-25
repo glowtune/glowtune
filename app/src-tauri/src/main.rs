@@ -8,6 +8,9 @@ fn main() {
         Some("--agent-hook") => glowtune_lib::agent_hook::main(),
         // Your own AI telling the notch what it's doing.
         Some("--agent") => glowtune_lib::agent_hook::own_main(),
+        // The song listener, apart from the app (see `media_source::apart`).
+        #[cfg(windows)]
+        Some(glowtune_lib::MEDIA_ARG) => media_source::serve_apart(),
         _ => {}
     }
     glowtune_lib::run()

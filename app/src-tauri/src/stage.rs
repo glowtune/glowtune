@@ -45,10 +45,18 @@ static WAKE: OnceLock<Sender<Msg>> = OnceLock::new();
 static AS_WALLPAPER: AtomicBool = AtomicBool::new(false);
 /// Lifted out of the wallpaper layer to be arranged (until the page's Done).
 static ARRANGING: AtomicBool = AtomicBool::new(false);
+/// Scene windows with no background of their own (the page says so,
+/// `set_clear`): the user's wallpaper shows behind the lyrics and the clock.
+static CLEAR: Mutex<Vec<String>> = Mutex::new(Vec::new());
+/// The scene is the wallpaper on every screen.
+static EVERY_SCREEN: AtomicBool = AtomicBool::new(false);
 /// Which scene window is being arranged (its label), while `ARRANGING`.
 static ARRANGED: Mutex<String> = Mutex::new(String::new());
 /// Each screen its own: which window shows which screen's look (label, look id).
 static SCREENS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+/// The windows aren't in their usual order: the one being arranged kept its own
+/// while screens were switched off or on. Put right when that's done.
+static OUT_OF_ORDER: AtomicBool = AtomicBool::new(false);
 /// Lost its place in the wallpaper layer (Explorer restarted): try again this often.
 const REATTACH_EVERY: Duration = Duration::from_secs(3);
 
@@ -72,6 +80,25 @@ fn selected_screens(names: &[Option<&str>], primary: Option<usize>, selection: &
         .position(|name| !selection.is_empty() && *name == Some(selection))
         .or(primary)
         .into_iter()
+        .collect()
+}
+
+/// Which window each screen gets: "stage" for the first, then "stage-1" and so
+/// on. `held` (window, look id) is being arranged and keeps its window: with
+/// another one, its page would load again and close its editor.
+fn labels_for(ids: &[Option<String>], held: Option<&(String, String)>) -> Vec<String> {
+    let held = held.filter(|(_, id)| ids.iter().any(|i| i.as_ref() == Some(id)));
+    let mut free = (0..)
+        .map(|n| match n {
+            0 => STAGE.to_string(),
+            n => format!("stage-{n}"),
+        })
+        .filter(|l| held.is_none_or(|(h, _)| h != l));
+    ids.iter()
+        .filter_map(|id| match held {
+            Some((label, h)) if id.as_ref() == Some(h) => Some(label.clone()),
+            _ => free.next(),
+        })
         .collect()
 }
 
@@ -135,6 +162,10 @@ fn ensure_page(w: &tauri::WebviewWindow, query: &str) -> tauri::Result<()> {
     if want.path() == url.path() && pairs(&want) == pairs(&url) {
         return Ok(());
     }
+    // Its editor goes with the old page: back into the wallpaper layer.
+    if arranging_label().is_some_and(|l| l == w.label()) {
+        ARRANGING.store(false, Ordering::Relaxed);
+    }
     tracing::info!(
         "desktop scene: {} gets another page ({} -> {})",
         w.label(),
@@ -181,7 +212,8 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
         .map(|m| m.name().map(String::as_str))
         .collect();
     let rects: Vec<_> = monitors.iter().map(rect_of).collect();
-    let look = |i: usize| names[i].and_then(|n| crate::screens::look_for(s, n, rects[i]));
+    let look =
+        |i: usize| names[i].and_then(|n| crate::screens::look_for(s, wallpaper, n, rects[i]));
     let selected = if s.stage_each_screen {
         let mut all = selected_screens(&names, primary, "*");
         all.retain(|&i| !look(i).is_some_and(|l| l.off));
@@ -189,27 +221,40 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
     } else {
         selected_screens(&names, primary, monitor)
     };
-    let mut labels = Vec::new();
-    let mut screens = Vec::new();
-    for (i, index) in selected.into_iter().enumerate() {
-        let target = &monitors[index];
-        let label = if i == 0 {
-            STAGE.to_string()
-        } else {
-            format!("stage-{i}")
-        };
-        // Each screen its own: the look's id (a screen without one yet uses its name).
-        let screen = if s.stage_each_screen {
+    // Each screen its own: the look's id (a screen without one yet uses its name).
+    let ids: Vec<Option<String>> = selected
+        .iter()
+        .map(|&index| {
+            if !s.stage_each_screen {
+                return None;
+            }
             look(index)
                 .map(|l| l.screen.clone())
                 .or_else(|| names[index].map(str::to_string))
-        } else {
-            None
-        };
+        })
+        .collect();
+    let held = arranging_label().and_then(|label| {
+        let shown = SCREENS.lock().ok()?;
+        shown.iter().find(|(l, _)| *l == label).cloned()
+    });
+    // The one being arranged was switched off: nothing is out in front any more.
+    if held
+        .as_ref()
+        .is_some_and(|(_, id)| !ids.iter().any(|i| i.as_ref() == Some(id)))
+    {
+        ARRANGING.store(false, Ordering::Relaxed);
+    }
+    let windows = labels_for(&ids, held.as_ref());
+    OUT_OF_ORDER.store(windows != labels_for(&ids, None), Ordering::Relaxed);
+    let mut labels = Vec::new();
+    let mut screens = Vec::new();
+    for ((index, screen), label) in selected.into_iter().zip(ids).zip(windows) {
+        let target = &monitors[index];
+        let first = label == STAGE;
         if let Some(screen) = &screen {
             screens.push((label.clone(), screen.clone()));
         }
-        let query = page_query(i == 0, wallpaper, screen.as_deref());
+        let query = page_query(first, wallpaper, screen.as_deref());
         let existed = app.get_webview_window(&label);
         let made_now = existed.is_none();
         let window = match existed {
@@ -225,14 +270,20 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
                     // scene to the front; switching away sends it back behind
                     // everything as the wallpaper.
                     // (As the wallpaper: neither; it lives in the desktop.)
-                    .skip_taskbar(i != 0 || wallpaper)
+                    .skip_taskbar(!first || wallpaper)
                     .always_on_bottom(!wallpaper)
                     .focused(false)
                     .visible(false)
-                    .background_color(BACKGROUND)
+                    // Only a window made see-through can be it later (`set_clear`);
+                    // until then it has its own dark behind the page.
+                    .transparent(true)
                     .build()?;
+                w.set_background_color(Some(BACKGROUND))?;
+                if let Ok(mut c) = CLEAR.lock() {
+                    c.retain(|l| *l != label);
+                }
                 #[cfg(windows)]
-                if i == 0 && !wallpaper {
+                if first && !wallpaper {
                     crate::thumbbar::install(app, &w);
                 }
                 let handle = w.clone();
@@ -266,7 +317,7 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
         // before it had loaded left it blank, at every start as the wallpaper.)
         if !made_now {
             if switched {
-                switch_place(&window, i == 0, wallpaper, target)?;
+                switch_place(&window, first, wallpaper, target)?;
             }
             ensure_page(&window, &query)?;
         }
@@ -309,7 +360,12 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
     }
     // Two live wallpapers at once would both use the graphics card: pause the
     // other app while ours covers every screen.
-    pause_other_wallpapers(wallpaper && labels.len() == monitors.len());
+    // (Not while one of ours shows it behind the lyrics.)
+    EVERY_SCREEN.store(
+        wallpaper && labels.len() == monitors.len(),
+        Ordering::Relaxed,
+    );
+    pause_if_hidden();
     if let Ok(mut m) = SCREENS.lock() {
         *m = screens;
     }
@@ -317,6 +373,9 @@ pub fn show(app: &AppHandle, s: &crate::settings::Settings) -> tauri::Result<()>
         if is_stage(&label) && !labels.contains(&label) {
             window.destroy()?;
         }
+    }
+    if let Ok(mut c) = CLEAR.lock() {
+        c.retain(|l| labels.contains(l));
     }
     if let Some(gate) = app.try_state::<StageGate>() {
         let _ = gate.tx.send(Msg::Opened);
@@ -358,6 +417,7 @@ pub fn set_fullscreen(app: &AppHandle, label: &str, on: bool) -> tauri::Result<(
 
 pub fn hide(app: &AppHandle) -> tauri::Result<()> {
     native_ui::hide_scene();
+    EVERY_SCREEN.store(false, Ordering::Relaxed);
     pause_other_wallpapers(false);
     for (label, window) in app.webview_windows() {
         if is_stage(&label) {
@@ -656,6 +716,37 @@ mod tests {
         assert_eq!(v, r"\\.\DISPLAY1", "the page reads the id back");
     }
 
+    /// Switching screens off and on in the wallpaper's side panel must never
+    /// take the window it's in away from its screen.
+    #[test]
+    fn the_window_being_arranged_keeps_its_screen() {
+        let ids = |l: &[&str]| l.iter().map(|i| Some(i.to_string())).collect::<Vec<_>>();
+        let held = |l: &str, id: &str| Some((l.to_string(), id.to_string()));
+        let go = |l: &[&str], h: Option<(String, String)>| labels_for(&ids(l), h.as_ref());
+        assert_eq!(go(&["main", "two"], None), ["stage", "stage-1"]);
+        // On screen 2, the main screen goes off and comes back.
+        assert_eq!(go(&["two"], held("stage-1", "two")), ["stage-1"]);
+        assert_eq!(
+            go(&["main", "two"], held("stage-1", "two")),
+            ["stage", "stage-1"]
+        );
+        // Done with the main screen off (now "stage"), out again, main on.
+        assert_eq!(
+            go(&["main", "two"], held("stage", "two")),
+            ["stage-1", "stage"]
+        );
+        // On the main screen, a screen in between goes off.
+        assert_eq!(
+            go(&["main", "three"], held("stage", "main")),
+            ["stage", "stage-1"]
+        );
+        // Its own screen went off: it holds nothing.
+        assert_eq!(go(&["two"], held("stage", "main")), ["stage"]);
+        // Same on every screen: no ids to hold.
+        assert_eq!(labels_for(&[None, None], None), ["stage", "stage-1"]);
+        assert!(labels_for(&[], None).is_empty());
+    }
+
     #[test]
     fn stage_labels_exclude_unrelated_windows() {
         for label in ["stage", "stage-1", "stage-23"] {
@@ -884,7 +975,12 @@ fn attach(w: &tauri::WebviewWindow, m: &tauri::Monitor) -> bool {
     let Ok(h) = w.hwnd() else {
         return false;
     };
-    crate::wallpaper_layer::attach(h.0 as isize, rect_of(m))
+    let h = h.0 as isize;
+    // (Showing a window resets its styles, so this too is set every time.)
+    crate::wallpaper_layer::attach(h, rect_of(m)) && {
+        crate::wallpaper_layer::see_through(h, is_clear(w.label()));
+        true
+    }
 }
 
 #[cfg(not(windows))]
@@ -915,6 +1011,7 @@ fn detach(w: &tauri::WebviewWindow, m: &tauri::Monitor) {
     if attached(w)
         && let Ok(h) = w.hwnd()
     {
+        crate::wallpaper_layer::see_through(h.0 as isize, false);
         crate::wallpaper_layer::detach(h.0 as isize, rect_of(m));
     }
     #[cfg(not(windows))]
@@ -1030,7 +1127,53 @@ pub fn arranged(app: &AppHandle, from: Option<&str>) -> tauri::Result<()> {
     {
         w.set_always_on_bottom(true)?;
     }
+    // Done (not only moving on to another screen): every window in its usual
+    // order again.
+    if from.is_some() && OUT_OF_ORDER.load(Ordering::Relaxed) {
+        let s = crate::current_settings(app);
+        if s.stage_enabled {
+            show(app, &s)?;
+        }
+    }
     Ok(())
+}
+
+fn is_clear(label: &str) -> bool {
+    CLEAR.lock().is_ok_and(|c| c.iter().any(|l| l == label))
+}
+
+/// The page's background is "None" (or no longer): its window lets the user's
+/// own wallpaper through, or has its own dark again.
+pub fn set_clear(w: &tauri::WebviewWindow, on: bool) -> tauri::Result<()> {
+    if !is_stage(w.label()) {
+        return Ok(());
+    }
+    if let Ok(mut c) = CLEAR.lock() {
+        c.retain(|l| l != w.label());
+        if on {
+            c.push(w.label().to_string());
+        }
+    }
+    #[cfg(windows)]
+    if attached(w)
+        && let Ok(h) = w.hwnd()
+    {
+        crate::wallpaper_layer::see_through(h.0 as isize, on);
+    }
+    w.set_background_color(Some(if on {
+        tauri::window::Color(0, 0, 0, 0)
+    } else {
+        BACKGROUND
+    }))?;
+    pause_if_hidden();
+    Ok(())
+}
+
+/// Pauses other live wallpapers while ours cover every screen and none of
+/// them shows what's behind it; else they run.
+fn pause_if_hidden() {
+    let seen = CLEAR.lock().is_ok_and(|c| !c.is_empty());
+    pause_other_wallpapers(EVERY_SCREEN.load(Ordering::Relaxed) && !seen);
 }
 
 fn pause_other_wallpapers(pause: bool) {

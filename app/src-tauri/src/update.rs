@@ -324,17 +324,24 @@ fn show_popup(app: &AppHandle) -> tauri::Result<()> {
     if let Some(w) = app.get_webview_window(WHATS_NEW) {
         let _ = w.close();
     }
-    corner_card(app, POPUP, "/update", "Glowtune update")
+    crate::support::close(app);
+    corner_card(app, POPUP, "/update", "Glowtune update", POPUP_SIZE)
 }
 
 /// A glass card in the bottom-right corner of the main screen (window
 /// `label`, page `route`), shown without taking focus.
-fn corner_card(app: &AppHandle, label: &str, route: &str, title: &str) -> tauri::Result<()> {
+pub(crate) fn corner_card(
+    app: &AppHandle,
+    label: &str,
+    route: &str,
+    title: &str,
+    size: (f64, f64),
+) -> tauri::Result<()> {
     let w = match app.get_webview_window(label) {
         Some(w) => w,
         None => WebviewWindowBuilder::new(app, label, WebviewUrl::App(route.into()))
             .title(title)
-            .inner_size(POPUP_SIZE.0, POPUP_SIZE.1)
+            .inner_size(size.0, size.1)
             .resizable(false)
             .maximizable(false)
             .minimizable(false)
@@ -351,10 +358,11 @@ fn corner_card(app: &AppHandle, label: &str, route: &str, title: &str) -> tauri:
             })
             .build()?,
     };
+    crate::liquid::dress(&w)?;
     if let Some(m) = app.primary_monitor()? {
         let scale = m.scale_factor();
         let area = m.work_area();
-        let (width, height) = (POPUP_SIZE.0 * scale, POPUP_SIZE.1 * scale);
+        let (width, height) = (size.0 * scale, size.1 * scale);
         let x = area.position.x as f64 + area.size.width as f64 - width - MARGIN * scale;
         let y = area.position.y as f64 + area.size.height as f64 - height - MARGIN * scale;
         w.set_position(tauri::PhysicalPosition::new(
@@ -582,6 +590,7 @@ pub fn whats_new_on_start(app: &AppHandle, had_settings: bool) {
                 WHATS_NEW,
                 "/update?whatsnew",
                 "What's new in Glowtune",
+                POPUP_SIZE,
             ) {
                 Ok(()) => crate::update_settings(&app, |s| {
                     s.last_seen_version = app.package_info().version.to_string();

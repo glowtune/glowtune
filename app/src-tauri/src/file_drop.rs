@@ -8,9 +8,11 @@
 //! (src/lib/fileDrop.ts) hands the dropped File objects back with
 //! `chrome.webview.postMessageWithAdditionalObjects`; here they turn into real
 //! paths and reach the page as a "file-drag" drop event.
-//! Only paths are read (never the files), and nothing is logged but counts.
+//! Only paths are read (never the files), and nothing is logged but counts. A
+//! file some program made only for the drag (a mail's attachment) is copied to
+//! our own folder first (kept.rs): the original is gone soon.
 
-use tauri::{AppHandle, Emitter, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 /// Starts listening for dropped files on `w` (call once, after it is built).
 pub fn install(app: &AppHandle, w: &WebviewWindow) {
@@ -64,15 +66,29 @@ mod win {
                             continue;
                         };
                         let mut path = PWSTR::null();
-                        file.Path(&mut path)?;
-                        paths.push(take_pwstr(path));
+                        // One without a path must not lose the others.
+                        if file.Path(&mut path).is_ok() {
+                            let path = take_pwstr(path);
+                            if !path.is_empty() {
+                                paths.push(path);
+                            }
+                        }
                     }
                     tracing::info!("{name}: dropped ({} file(s))", paths.len());
-                    let _ = handle.emit_to(
-                        name.as_str(),
-                        "file-drag",
-                        serde_json::json!({ "type": "drop", "paths": paths }),
-                    );
+                    // Off this thread: a copy can take a moment. The page hears
+                    // back even with nothing in it, so it never waits.
+                    let (handle, name) = (handle.clone(), name.clone());
+                    std::thread::spawn(move || {
+                        let paths: Vec<String> = match handle.try_state::<crate::shelf::Shelf>() {
+                            Some(shelf) => paths.into_iter().map(|p| shelf.lasting(p)).collect(),
+                            None => paths,
+                        };
+                        let _ = handle.emit_to(
+                            name.as_str(),
+                            "file-drag",
+                            serde_json::json!({ "type": "drop", "paths": paths }),
+                        );
+                    });
                     Ok(())
                 }));
                 let mut token = 0i64;

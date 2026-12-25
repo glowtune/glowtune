@@ -47,19 +47,22 @@ const MAX_ART_BYTES: u64 = 16 * 1024 * 1024;
 /// WinRT `DateTime` counts 100 ns ticks since 1601-01-01. This is 1970-01-01 in those ticks.
 const UNIX_EPOCH_TICKS: i64 = 116_444_736_000_000_000;
 
-enum Cmd {
+pub(crate) enum Cmd {
     SessionChanged,
     Media(u64),
     Playback(u64),
     Timeline(u64),
     Control(Control),
     Volume(Sender<Option<f32>>),
+    /// Only when the listener runs apart (`apart.rs`): what helper number n said,
+    /// or `None` when it ended.
+    Helper(u64, Option<crate::apart::Said>),
     Stop,
 }
 
 pub(crate) struct Watcher {
-    cmd: Sender<Cmd>,
-    thread: Option<JoinHandle<()>>,
+    pub(crate) cmd: Sender<Cmd>,
+    pub(crate) thread: Option<JoinHandle<()>>,
 }
 
 impl Watcher {

@@ -15,12 +15,20 @@ use winit::window::{Window, WindowId, WindowLevel};
 
 use crate::{Error, MonitorInfo, MonitorSelection, OverlayConfig, Result};
 
+mod light;
+mod season;
+pub(crate) mod stack;
+mod vine;
+
 pub(crate) enum Cmd {
     Palette(Vec<[u8; 3]>),
     ScreenPalettes(Vec<(String, Vec<[u8; 3]>)>),
     Playing(bool),
     Energy(f32),
     Config(Box<OverlayConfig>),
+    LightShape(crate::LightShape),
+    Light(Option<crate::LightCue>),
+    VolumeLight(f32, [[u8; 3]; 2]),
     Shutdown,
 }
 
@@ -121,6 +129,10 @@ struct Gfx {
     shader: wgpu::ShaderModule,
     /// Built lazily once the first surface tells us its format.
     pipeline: Option<(wgpu::TextureFormat, wgpu::RenderPipeline)>,
+    /// The Roses glow's pictures; only there while it's on.
+    vine: Option<vine::Kit>,
+    /// The Christmas or Halloween glow's; only there while it's on.
+    season: Option<season::Kit>,
 }
 
 impl Gfx {
@@ -181,46 +193,151 @@ impl Gfx {
             layout,
             shader,
             pipeline: None,
+            vine: None,
+            season: None,
         })
     }
 
     fn pipeline(&mut self, format: wgpu::TextureFormat) -> &wgpu::RenderPipeline {
         if self.pipeline.as_ref().is_none_or(|(f, _)| *f != format) {
-            let layout = self
-                .device
-                .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-                    label: Some("glow"),
-                    bind_group_layouts: &[Some(&self.layout)],
-                    immediate_size: 0,
-                });
-            let pipeline = self
-                .device
-                .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                    label: Some("glow"),
-                    layout: Some(&layout),
-                    vertex: wgpu::VertexState {
-                        module: &self.shader,
-                        entry_point: Some("vs"),
-                        buffers: &[],
-                        compilation_options: Default::default(),
-                    },
-                    fragment: Some(wgpu::FragmentState {
-                        module: &self.shader,
-                        entry_point: Some("fs"),
-                        // No blending: the shader writes final premultiplied pixels.
-                        targets: &[Some(format.into())],
-                        compilation_options: Default::default(),
-                    }),
-                    primitive: Default::default(),
-                    depth_stencil: None,
-                    multisample: Default::default(),
-                    multiview_mask: None,
-                    cache: None,
-                });
-            self.pipeline = Some((format, pipeline));
+            self.pipeline = Some((format, self.make_pipeline("glow", &self.shader, format)));
         }
         &self.pipeline.as_ref().expect("pipeline just built").1
     }
+
+    /// A screen's rose vine, for its `strips` windows.
+    fn plant(
+        &mut self,
+        plan: &vine::Plan,
+        format: wgpu::TextureFormat,
+        strips: usize,
+    ) -> Option<vine::Vine> {
+        if self.vine.is_none() {
+            match vine::Kit::new(self, format) {
+                Ok(kit) => self.vine = Some(kit),
+                Err(e) => tracing::error!("rose vine: {e}"),
+            }
+        }
+        let kit = self.vine.as_ref()?;
+        Some(vine::Vine::new(self, kit, plan, strips))
+    }
+
+    /// A screen's Christmas garland or Halloween branches.
+    fn decorate(
+        &mut self,
+        plan: season::Plan,
+        format: wgpu::TextureFormat,
+        strips: usize,
+    ) -> Option<season::Garland> {
+        if self.season.is_none() {
+            match season::Kit::new(self, plan.season, format) {
+                Ok(kit) => self.season = Some(kit),
+                Err(e) => tracing::error!("{:?} glow: {e}", plan.season),
+            }
+        }
+        let kit = self.season.as_ref()?;
+        Some(season::Garland::new(self, kit, plan, strips))
+    }
+
+    /// A shader that fills a strip window (`vs` + `fs`, one uniform buffer).
+    fn make_pipeline(
+        &self,
+        label: &str,
+        shader: &wgpu::ShaderModule,
+        format: wgpu::TextureFormat,
+    ) -> wgpu::RenderPipeline {
+        let layout = self
+            .device
+            .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some(label),
+                bind_group_layouts: &[Some(&self.layout)],
+                immediate_size: 0,
+            });
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(label),
+                layout: Some(&layout),
+                vertex: wgpu::VertexState {
+                    module: shader,
+                    entry_point: Some("vs"),
+                    buffers: &[],
+                    compilation_options: Default::default(),
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: shader,
+                    entry_point: Some("fs"),
+                    // No blending: the shader writes final premultiplied pixels.
+                    targets: &[Some(format.into())],
+                    compilation_options: Default::default(),
+                }),
+                primitive: Default::default(),
+                depth_stencil: None,
+                multisample: Default::default(),
+                multiview_mask: None,
+                cache: None,
+            })
+    }
+}
+
+/// Draws one frame into a strip window. False if its surface had to be set up
+/// again (a display change): nothing was drawn.
+fn draw_strip(gfx: &Gfx, s: &Strip, pipeline: &wgpu::RenderPipeline, uniforms: &[u8]) -> bool {
+    draw_strip_with(gfx, s, pipeline, uniforms, |_| {})
+}
+
+/// The same, with something more drawn `over` it.
+fn draw_strip_with(
+    gfx: &Gfx,
+    s: &Strip,
+    pipeline: &wgpu::RenderPipeline,
+    uniforms: &[u8],
+    over: impl FnOnce(&mut wgpu::RenderPass<'_>),
+) -> bool {
+    gfx.queue.write_buffer(&s.uniforms, 0, uniforms);
+    let frame = match s.surface.get_current_texture() {
+        wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
+        wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
+            s.surface.configure(&gfx.device, &s.config);
+            return false;
+        }
+        other => {
+            tracing::debug!("skipping frame: {other:?}");
+            return true;
+        }
+    };
+    let view = frame.texture.create_view(&Default::default());
+    let mut enc = gfx.device.create_command_encoder(&Default::default());
+    paint(&mut enc, &view, pipeline, &s.bind_group, over);
+    gfx.queue.submit([enc.finish()]);
+    gfx.queue.present(frame);
+    true
+}
+
+/// The glow on a clear background, then what goes `over` it.
+fn paint(
+    enc: &mut wgpu::CommandEncoder,
+    view: &wgpu::TextureView,
+    pipeline: &wgpu::RenderPipeline,
+    uniforms: &wgpu::BindGroup,
+    over: impl FnOnce(&mut wgpu::RenderPass<'_>),
+) {
+    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("strip"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view,
+            depth_slice: None,
+            resolve_target: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, uniforms, &[]);
+    pass.draw(0..3, 0..1);
+    over(&mut pass);
 }
 
 // ───────────────────────────── Strips ─────────────────────────────
@@ -246,10 +363,56 @@ struct Strip {
 struct MonitorGlow {
     info: MonitorInfo,
     strips: Vec<Strip>,
-    thickness_px: f32,
-    radius_px: f32,
+    look: Look,
+    vine: Option<vine::Vine>,
+    garland: Option<season::Garland>,
     /// A fullscreen app or game is in front on this screen: don't draw.
     covered: bool,
+}
+
+/// What the strips are built for; another look needs new ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Look {
+    thickness_px: f32,
+    radius_px: f32,
+    /// What grows round the screen over the light.
+    grows: Option<Grows>,
+}
+
+/// A glow made of pictures. It would cover the taskbar's icons, so it stays
+/// behind the taskbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Grows {
+    Roses,
+    /// With the taskbar's share of the lower edge (px): things stand on it.
+    Season(season::Season, u32),
+}
+
+impl Grows {
+    fn of(effect: crate::GlowEffect, info: &MonitorInfo) -> Option<Self> {
+        let season = match effect {
+            crate::GlowEffect::Roses => return Some(Self::Roses),
+            crate::GlowEffect::Christmas => season::Season::Christmas,
+            crate::GlowEffect::Halloween => season::Season::Halloween,
+            _ => return None,
+        };
+        Some(Self::Season(season, stack::bar_below(info.position)))
+    }
+}
+
+impl Look {
+    fn of(config: &OverlayConfig, info: &MonitorInfo) -> Self {
+        let grows = Grows::of(config.effect, info);
+        Self {
+            thickness_px: if grows.is_some() {
+                vine::light_depth(info.size, config.thickness)
+            } else {
+                config.thickness * info.scale as f32
+            },
+            radius_px: config.corner_radius * info.scale as f32,
+            grows,
+        }
+    }
 }
 
 fn monitor_info(
@@ -429,16 +592,20 @@ fn show_strip(window: &Window, show: bool) {
 /// screen (a borderless game, fullscreen video...), if any. The desktop and
 /// taskbar don't count.
 pub(crate) fn fullscreen_monitor_origin() -> Option<(i32, i32)> {
+    // SAFETY: a read-only query.
+    fullscreen_origin_of(unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() })
+}
+
+/// The same, for any window.
+fn fullscreen_origin_of(fg: windows::Win32::Foundation::HWND) -> Option<(i32, i32)> {
     use windows::Win32::Foundation::RECT;
     use windows::Win32::Graphics::Gdi::{
         GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
     };
     use windows::Win32::UI::WindowsAndMessaging::{
-        GetClassNameW, GetDesktopWindow, GetForegroundWindow, GetShellWindow, GetWindowRect,
-        GetWindowThreadProcessId,
+        GetClassNameW, GetDesktopWindow, GetShellWindow, GetWindowRect, GetWindowThreadProcessId,
     };
     unsafe {
-        let fg = GetForegroundWindow();
         if fg.is_invalid() || fg == GetDesktopWindow() || fg == GetShellWindow() {
             return None;
         }
@@ -477,6 +644,70 @@ pub(crate) fn fullscreen_monitor_origin() -> Option<(i32, i32)> {
     }
 }
 
+/// The full-screen window in front, if any, and its screen.
+pub(crate) fn fullscreen_front() -> Option<(isize, (i32, i32))> {
+    // SAFETY: a read-only query.
+    let front = unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow() };
+    fullscreen_origin_of(front).map(|origin| (front.0 as isize, origin))
+}
+
+/// A full-screen window that lost the focus still fills `screen`, and nothing
+/// was opened over it there: the focus went to another screen, to the desktop
+/// or to the taskbar.
+pub(crate) fn still_fills(window: isize, screen: (i32, i32)) -> bool {
+    use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+    use windows::Win32::Graphics::Gdi::{
+        GetMonitorInfoW, MONITOR_DEFAULTTONULL, MONITORINFO, MonitorFromWindow,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GWL_STYLE, GetClassNameW, GetForegroundWindow, GetWindowLongPtrW, IsIconic,
+        IsWindowVisible, IsZoomed, WS_CAPTION,
+    };
+    let hwnd = windows::Win32::Foundation::HWND(window as *mut _);
+    // SAFETY: read-only queries; a closed window just answers "no".
+    unsafe {
+        // A maximized window with a title bar also fills a screen without a
+        // taskbar, but that's ordinary work, not a game or a video.
+        let caption = WS_CAPTION.0 as isize;
+        let maximized =
+            IsZoomed(hwnd).as_bool() && GetWindowLongPtrW(hwnd, GWL_STYLE) & caption == caption;
+        // On another virtual desktop it still counts as visible, but isn't.
+        let mut cloaked = 0u32;
+        let _ = DwmGetWindowAttribute(
+            hwnd,
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            std::mem::size_of::<u32>() as u32,
+        );
+        if !IsWindowVisible(hwnd).as_bool()
+            || IsIconic(hwnd).as_bool()
+            || maximized
+            || cloaked != 0
+            || fullscreen_origin_of(hwnd) != Some(screen)
+        {
+            return false;
+        }
+        let front = GetForegroundWindow();
+        if front.is_invalid() || front == hwnd {
+            return true;
+        }
+        let mut class = [0u16; 64];
+        let n = GetClassNameW(front, &mut class).max(0) as usize;
+        if matches!(
+            String::from_utf16_lossy(&class[..n]).as_str(),
+            "Progman" | "WorkerW" | "Shell_TrayWnd" | "Shell_SecondaryTrayWnd"
+        ) {
+            return true;
+        }
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        !(GetMonitorInfoW(MonitorFromWindow(front, MONITOR_DEFAULTTONULL), &mut info).as_bool()
+            && (info.rcMonitor.left, info.rcMonitor.top) == screen)
+    }
+}
+
 // ───────────────────────────── Animation state ─────────────────────────────
 
 const FADE_IN_TAU: f32 = 0.22;
@@ -489,11 +720,10 @@ const FULLSCREEN_RECHECK: Duration = Duration::from_millis(500);
 /// push a topmost window under ordinary ones (it keeps the flag but sinks in
 /// the stack), and then the glow is only seen through the taskbar.
 const RAISE_EVERY: Duration = Duration::from_secs(2);
+/// How often to look where the taskbars are (only with a glow that grows).
+const BARS_EVERY: Duration = Duration::from_millis(250);
 /// See `crate::lit`.
 pub(crate) static LIT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-/// See `crate::keep_below`: 0 = none.
-pub(crate) static KEEP_BELOW: std::sync::atomic::AtomicIsize =
-    std::sync::atomic::AtomicIsize::new(0);
 
 /// After this long without light, the GPU device is released entirely (the
 /// next play recreates it behind the fade-in). `GLOWTUNE_DEEP_SLEEP_SECS` overrides.
@@ -562,6 +792,9 @@ struct App {
     monitors_checked: Option<Instant>,
     fullscreen_checked: Option<Instant>,
     raised_at: Option<Instant>,
+    /// The taskbars as last seen (only with a glow that grows).
+    bars: Vec<stack::Taskbar>,
+    bars_checked: Option<Instant>,
 
     start: Instant,
     last_tick: Instant,
@@ -571,12 +804,16 @@ struct App {
     energy: f32,
     target_energy: f32,
     drift: f32,
+    /// How far the vine, garland or branches have grown, 0..1.
+    grown: f32,
     from: Palette,
     to: Palette,
     crossfade_start: Instant,
     /// Screens with their own colours (by monitor name); the rest use `from`/`to`.
     screens: std::collections::HashMap<String, ScreenPalette>,
     shown: bool,
+    /// The notch's light, on its own clock.
+    light: light::Light,
 }
 
 impl App {
@@ -592,6 +829,8 @@ impl App {
             monitors_checked: None,
             fullscreen_checked: None,
             raised_at: None,
+            bars: Vec::new(),
+            bars_checked: None,
             start: now,
             last_tick: now,
             next_frame: now,
@@ -600,11 +839,13 @@ impl App {
             energy: 0.0,
             target_energy: 0.0,
             drift: 0.0,
+            grown: 0.0,
             from: fallback.clone(),
             to: fallback,
             crossfade_start: now - PALETTE_CROSSFADE,
             screens: std::collections::HashMap::new(),
             shown: false,
+            light: light::Light::default(),
         }
     }
 
@@ -614,6 +855,23 @@ impl App {
 
     fn animating(&self) -> bool {
         self.wants_light() || self.fade > 0.0
+    }
+
+    /// The GPU device, made again if it was released. False: none to be had.
+    fn wake_gpu(&mut self) -> bool {
+        if self.gfx.is_none() {
+            match Gfx::new() {
+                Ok(gfx) => {
+                    self.gfx = Some(gfx);
+                    self.monitors_checked = None;
+                }
+                Err(e) => {
+                    tracing::error!("glow GPU unavailable: {e}");
+                    return false;
+                }
+            }
+        }
+        true
     }
 
     /// (Re)builds the strip windows if the monitor layout or glow size changed.
@@ -638,11 +896,10 @@ impl App {
             .collect();
 
         let same = wanted.len() == self.monitors.len()
-            && wanted.iter().zip(&self.monitors).all(|(w, have)| {
-                **w == have.info
-                    && have.thickness_px == self.config.thickness * w.scale as f32
-                    && have.radius_px == self.config.corner_radius * w.scale as f32
-            });
+            && wanted
+                .iter()
+                .zip(&self.monitors)
+                .all(|(w, have)| **w == have.info && have.look == Look::of(&self.config, w));
         if same {
             return;
         }
@@ -651,21 +908,49 @@ impl App {
         self.fullscreen_checked = None; // re-check before the new strips show
         self.monitors.clear(); // drops old windows + surfaces
         let Some(gfx) = self.gfx.as_mut() else { return };
+        gfx.vine = None;
+        gfx.season = None;
         for info in wanted {
-            let thickness_px = self.config.thickness * info.scale as f32;
-            let radius_px = self.config.corner_radius * info.scale as f32;
+            let look = Look::of(&self.config, info);
+            let plan = (look.grows == Some(Grows::Roses)).then(|| vine::plan(info.size));
+            let dress = match look.grows {
+                Some(Grows::Season(season, bar)) => Some(season::plan(
+                    season,
+                    season::Screen {
+                        size: info.size,
+                        scale: info.scale,
+                        bar,
+                    },
+                )),
+                _ => None,
+            };
+            let mut depth = strip_depth(look.thickness_px);
+            if let Some(plan) = &plan {
+                depth = depth.max(plan.reach(info.size).ceil() as u32);
+            }
+            if let Some(dress) = &dress {
+                depth = depth.max(dress.reach(info.size).ceil() as u32);
+            }
             let mut strips = Vec::with_capacity(4);
-            for (edge, rect) in strip_rects(info.size, strip_depth(thickness_px)) {
+            for (edge, rect) in strip_rects(info.size, depth) {
                 match create_strip(event_loop, gfx, info, edge, rect) {
                     Ok(s) => strips.push(s),
                     Err(e) => tracing::error!("glow strip {edge:?} on {}: {e}", info.name),
                 }
             }
+            let format = strips.first().map(|s: &Strip| s.config.format);
+            let vine = plan
+                .zip(format)
+                .and_then(|(plan, format)| gfx.plant(&plan, format, strips.len()));
+            let garland = dress
+                .zip(format)
+                .and_then(|(dress, format)| gfx.decorate(dress, format, strips.len()));
             self.monitors.push(MonitorGlow {
                 info: info.clone(),
                 strips,
-                thickness_px,
-                radius_px,
+                look,
+                vine,
+                garland,
                 covered: false,
             });
         }
@@ -677,6 +962,11 @@ impl App {
             return;
         }
         self.shown = shown;
+        // In their place among the app's windows before anyone sees them.
+        self.raised_at = None;
+        if shown {
+            self.raise_strips();
+        }
         for m in &self.monitors {
             for s in &m.strips {
                 show_strip(&s.window, shown && !m.covered);
@@ -684,18 +974,59 @@ impl App {
         }
     }
 
+    /// What grows would cover the taskbar's icons, so it stays behind it. Windows
+    /// moves the taskbar up and down as apps come to the front: follow soon.
+    fn watch_taskbars(&mut self, now: Instant) {
+        if self
+            .bars_checked
+            .is_some_and(|t| now.duration_since(t) < BARS_EVERY)
+        {
+            return;
+        }
+        self.bars_checked = Some(now);
+        let bars = if self.monitors.iter().any(|m| m.look.grows.is_some()) {
+            stack::taskbars()
+        } else {
+            Vec::new()
+        };
+        if bars != self.bars {
+            self.bars = bars;
+            self.raised_at = None;
+        }
+    }
+
+    /// Back on top of everything but the app's own front windows. Windows can
+    /// push a topmost window down, and other topmost windows raise themselves.
+    fn raise_strips(&self) {
+        let lights = self.light.windows();
+        for m in self.monitors.iter().filter(|m| !m.covered) {
+            for s in &m.strips {
+                let at = (
+                    m.info.position.0 + s.rect[0] as i32,
+                    m.info.position.1 + s.rect[1] as i32,
+                );
+                stack::raise(
+                    &s.window,
+                    [at.0, at.1, at.0 + s.rect[2] as i32, at.1 + s.rect[3] as i32],
+                    &lights,
+                    if m.look.grows.is_some() {
+                        &self.bars
+                    } else {
+                        &[]
+                    },
+                );
+            }
+        }
+    }
+
     /// Hides the glow on screens where a fullscreen app or game is in front.
     fn update_fullscreen(&mut self) {
         self.fullscreen_checked = Some(Instant::now());
-        let origin = if self.config.hide_on_fullscreen {
-            fullscreen_monitor_origin()
-        } else {
-            None
-        };
         for m in &mut self.monitors {
-            let covered = origin == Some(m.info.position);
+            let covered = self.config.hide_on_fullscreen && crate::screen_covered(m.info.position);
             if covered != m.covered {
                 m.covered = covered;
+                self.raised_at = None; // back in place on the next step
                 tracing::debug!(
                     "glow on {}: {}",
                     m.info.name,
@@ -738,10 +1069,14 @@ impl App {
         self.energy += (self.target_energy - self.energy) * (1.0 - (-dt / e_tau).exp());
 
         self.drift = (self.drift + dt * self.config.drift_speed / 60.0).fract();
+        self.grown = vine::grow(self.grown, dt);
     }
 
     fn render(&mut self, now: Instant) {
         let Some(gfx) = self.gfx.as_ref() else { return };
+        let Some((_, pipeline)) = &gfx.pipeline else {
+            return;
+        };
         let time = now.duration_since(self.start).as_secs_f32();
         let mix = (now.duration_since(self.crossfade_start).as_secs_f32()
             / PALETTE_CROSSFADE.as_secs_f32())
@@ -761,14 +1096,36 @@ impl App {
                 ),
                 None => (&self.from, &self.to, mix),
             };
-            for s in &m.strips {
+            let rose = m.vine.as_ref().zip(gfx.vine.as_ref());
+            let garland = m.garland.as_ref().zip(gfx.season.as_ref());
+            // These keep their own colours, whatever plays.
+            let season = match m.look.grows {
+                Some(Grows::Season(season, _)) => Some(Palette::new(&season.light())),
+                _ => None,
+            };
+            let (from, to) = season.as_ref().map_or((from, to), |p| (p, p));
+            let dressed = garland.map(|(g, _)| {
+                let now = season::Now {
+                    grown: self.grown,
+                    fade: self.fade,
+                    clock: now.duration_since(self.start).as_secs_f64()
+                        * f64::from(self.config.effect_speed),
+                    sway: self.config.effect_strength,
+                    beat: energy,
+                };
+                g.uniforms(m.info.size, now)
+            });
+            // The song's first colour, for the metal to catch on the beat.
+            let color =
+                [0, 1, 2].map(|i| from.colors[0][i] + (to.colors[0][i] - from.colors[0][i]) * mix);
+            for (i, s) in m.strips.iter().enumerate() {
                 let u = Uniforms {
                     rect: s.rect,
                     screen: [
                         m.info.size.0 as f32,
                         m.info.size.1 as f32,
-                        m.thickness_px,
-                        m.radius_px,
+                        m.look.thickness_px,
+                        m.look.radius_px,
                     ],
                     anim: [time, self.fade, energy, self.config.intensity],
                     mixing: [mix, from.count as f32, to.count as f32, self.drift],
@@ -792,46 +1149,28 @@ impl App {
                     from_colors: from.colors,
                     to_colors: to.colors,
                 };
-                gfx.queue
-                    .write_buffer(&s.uniforms, 0, bytemuck::bytes_of(&u));
-
-                let frame = match s.surface.get_current_texture() {
-                    wgpu::CurrentSurfaceTexture::Success(f)
-                    | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
-                    wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
-                        s.surface.configure(&gfx.device, &s.config);
-                        lost = true;
-                        continue;
-                    }
-                    other => {
-                        tracing::debug!("skipping frame: {other:?}");
-                        continue;
-                    }
-                };
-                let view = frame.texture.create_view(&Default::default());
-                let mut enc = gfx.device.create_command_encoder(&Default::default());
-                {
-                    let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
-                        label: Some("glow"),
-                        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                            view: &view,
-                            depth_slice: None,
-                            resolve_target: None,
-                            ops: wgpu::Operations {
-                                load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                                store: wgpu::StoreOp::Store,
-                            },
-                        })],
-                        ..Default::default()
-                    });
-                    if let Some((_, pipeline)) = &gfx.pipeline {
-                        pass.set_pipeline(pipeline);
-                        pass.set_bind_group(0, &s.bind_group, &[]);
-                        pass.draw(0..3, 0..1);
-                    }
+                if let Some((vine, _)) = rose {
+                    let state = vine::Uniforms::new(
+                        self.grown,
+                        self.fade,
+                        time * self.config.effect_speed,
+                        self.config.effect_strength,
+                        color,
+                        energy,
+                    );
+                    vine.set(gfx, i, s.rect, state);
                 }
-                gfx.queue.submit([enc.finish()]);
-                gfx.queue.present(frame);
+                if let Some(((garland, _), state)) = garland.zip(dressed) {
+                    garland.set(gfx, i, s.rect, state);
+                }
+                lost |= !draw_strip_with(gfx, s, pipeline, bytemuck::bytes_of(&u), |pass| {
+                    if let Some((vine, kit)) = rose {
+                        vine.draw(kit, pass, i);
+                    }
+                    if let Some((garland, kit)) = garland {
+                        garland.draw(kit, pass, i);
+                    }
+                });
             }
         }
         if lost {
@@ -899,11 +1238,19 @@ impl App {
                 }
             }
             Cmd::Config(c) => {
+                if c.effect != self.config.effect {
+                    self.grown = 0.0;
+                }
                 self.config = *c;
                 self.monitors_checked = None;
                 if self.shown {
                     self.sync_monitors(event_loop);
                 }
+            }
+            Cmd::LightShape(shape) => self.light.set_shape(shape),
+            Cmd::Light(cue) => self.light.cue(cue, Instant::now()),
+            Cmd::VolumeLight(level, colors) => {
+                self.light.volume(level, colors, Instant::now());
             }
             Cmd::Shutdown => event_loop.exit(),
         }
@@ -933,40 +1280,47 @@ impl ApplicationHandler<Cmd> for App {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        // The glow and the notch's light each say when they need the next look.
+        let light = self.step_light(event_loop, Instant::now());
+        let glow = self.step_glow(event_loop);
+        event_loop.set_control_flow(match (glow, light) {
+            (Some(a), Some(b)) => ControlFlow::WaitUntil(a.min(b)),
+            (Some(t), None) | (None, Some(t)) => ControlFlow::WaitUntil(t),
+            (None, None) => ControlFlow::Wait, // sleep until a command arrives
+        });
+    }
+}
+
+impl App {
+    /// Moves the glow on. Returns when it needs to be looked at again.
+    fn step_glow(&mut self, event_loop: &ActiveEventLoop) -> Option<Instant> {
         let now = Instant::now();
         if !self.animating() {
             LIT.store(false, std::sync::atomic::Ordering::Relaxed);
             self.set_shown(false);
+            self.grown = 0.0; // it grows in again with the next light
+            if self.light.active() {
+                self.dark_since = None; // the notch's light still needs the GPU
+                return None;
+            }
             let dark_since = *self.dark_since.get_or_insert(now);
             let release_at = dark_since + deep_sleep_after();
             if self.gfx.is_some() && now >= release_at {
                 // Deep sleep: drop windows, swapchains and the GPU device.
                 tracing::info!("glow idle: releasing GPU");
                 self.monitors.clear();
+                self.light.forget_gpu();
                 self.gfx = None;
             }
-            event_loop.set_control_flow(if self.gfx.is_some() {
-                ControlFlow::WaitUntil(release_at) // one wake-up to release, then sleep
-            } else {
-                ControlFlow::Wait // sleep until a command arrives
-            });
-            return;
+            // One wake-up to release, then sleep.
+            return self.gfx.is_some().then_some(release_at);
         }
         self.dark_since = None;
 
-        if self.gfx.is_none() {
-            match Gfx::new() {
-                Ok(gfx) => {
-                    self.gfx = Some(gfx);
-                    self.monitors_checked = None;
-                }
-                Err(e) => {
-                    tracing::error!("glow GPU unavailable: {e}");
-                    self.playing = false;
-                    self.fade = 0.0;
-                    return;
-                }
-            }
+        if !self.wake_gpu() {
+            self.playing = false;
+            self.fade = 0.0;
+            return None;
         }
 
         if self
@@ -989,21 +1343,17 @@ impl ApplicationHandler<Cmd> for App {
             self.last_tick = now;
             self.next_frame = now;
             let look_again = self.fullscreen_checked.unwrap_or(now) + FULLSCREEN_RECHECK;
-            event_loop.set_control_flow(ControlFlow::WaitUntil(look_again));
-            return;
+            return Some(look_again);
         }
         LIT.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.watch_taskbars(now);
         if self.shown
             && self
                 .raised_at
                 .is_none_or(|t| now.duration_since(t) > RAISE_EVERY)
         {
             self.raised_at = Some(now);
-            for m in self.monitors.iter().filter(|m| !m.covered) {
-                for s in &m.strips {
-                    keep_on_top(&s.window);
-                }
-            }
+            self.raise_strips();
         }
         if !self.shown {
             self.last_tick = now;
@@ -1023,37 +1373,7 @@ impl ApplicationHandler<Cmd> for App {
                 self.next_frame = now + frame; // fell behind; don't try to catch up
             }
         }
-        event_loop.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
-    }
-}
-
-/// Back to the top of the always-on-top windows, without activating.
-fn keep_on_top(window: &Window) {
-    use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::WindowsAndMessaging::{
-        HWND_TOPMOST, IsWindowVisible, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE,
-        SetWindowPos,
-    };
-    let Some(hwnd) = hwnd_of(window) else { return };
-    let below = KEEP_BELOW.load(std::sync::atomic::Ordering::Relaxed);
-    // SAFETY: reads the visibility of a window handle the app gave us (a gone
-    // handle just reads as not visible).
-    let after = if below != 0 && unsafe { IsWindowVisible(HWND(below as *mut _)) }.as_bool() {
-        HWND(below as *mut _)
-    } else {
-        HWND_TOPMOST
-    };
-    // SAFETY: z-order change on our own strip window.
-    unsafe {
-        let _ = SetWindowPos(
-            hwnd,
-            Some(after),
-            0,
-            0,
-            0,
-            0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER,
-        );
+        Some(self.next_frame)
     }
 }
 
@@ -1093,6 +1413,58 @@ mod tests {
         )
         .validate(&shader)
         .expect("valid glow shader types and bindings");
+    }
+
+    #[test]
+    fn vine_shader_validates() {
+        let shader = wgpu::naga::front::wgsl::parse_str(include_str!("win/vine.wgsl"))
+            .expect("valid vine shader syntax");
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&shader)
+        .expect("valid vine shader types and bindings");
+    }
+
+    #[test]
+    fn season_shader_validates() {
+        let shader = wgpu::naga::front::wgsl::parse_str(include_str!("win/season.wgsl"))
+            .expect("valid season shader syntax");
+        wgpu::naga::valid::Validator::new(
+            wgpu::naga::valid::ValidationFlags::all(),
+            wgpu::naga::valid::Capabilities::empty(),
+        )
+        .validate(&shader)
+        .expect("valid season shader types and bindings");
+    }
+
+    #[test]
+    fn a_new_effect_or_size_needs_new_strips() {
+        let info = MonitorInfo {
+            name: "A".into(),
+            primary: true,
+            position: (0, 0),
+            size: (2560, 1440),
+            scale: 1.0,
+        };
+        let mut c = OverlayConfig::default();
+        let glow = Look::of(&c, &info);
+        c.effect = crate::GlowEffect::Aurora;
+        assert_eq!(Look::of(&c, &info), glow);
+        c.effect = crate::GlowEffect::Roses;
+        let roses = Look::of(&c, &info);
+        assert_ne!(roses, glow);
+        c.effect = crate::GlowEffect::Christmas;
+        let christmas = Look::of(&c, &info);
+        c.effect = crate::GlowEffect::Halloween;
+        assert_ne!(christmas, roses);
+        assert_ne!(christmas, Look::of(&c, &info));
+        c.effect = crate::GlowEffect::Roses;
+        // A very thick glow makes its light deeper, never the vine bigger.
+        c.thickness = 200.0;
+        let thick = Look::of(&c, &info).thickness_px;
+        assert!(thick > roses.thickness_px && thick < 1.5 * roses.thickness_px);
     }
 
     #[test]

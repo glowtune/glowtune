@@ -289,6 +289,8 @@ fn glow_look(theme: &Theme, settings: &Settings) -> OverlayConfig {
             themes::ParticleStyle::Snow => overlay::ParticleStyle::Snow,
             themes::ParticleStyle::Fireflies => overlay::ParticleStyle::Fireflies,
             themes::ParticleStyle::Bubbles => overlay::ParticleStyle::Bubbles,
+            themes::ParticleStyle::Rain => overlay::ParticleStyle::Rain,
+            themes::ParticleStyle::Petals => overlay::ParticleStyle::Petals,
         },
         effect: match g.effect {
             themes::GlowEffect::Ambient => overlay::GlowEffect::Ambient,
@@ -302,6 +304,12 @@ fn glow_look(theme: &Theme, settings: &Settings) -> OverlayConfig {
             themes::GlowEffect::Bars => overlay::GlowEffect::Bars,
             themes::GlowEffect::Neon => overlay::GlowEffect::Neon,
             themes::GlowEffect::Tide => overlay::GlowEffect::Tide,
+            themes::GlowEffect::Infinity => overlay::GlowEffect::Infinity,
+            themes::GlowEffect::Bands => overlay::GlowEffect::Bands,
+            themes::GlowEffect::Flames => overlay::GlowEffect::Flames,
+            themes::GlowEffect::Roses => overlay::GlowEffect::Roses,
+            themes::GlowEffect::Christmas => overlay::GlowEffect::Christmas,
+            themes::GlowEffect::Halloween => overlay::GlowEffect::Halloween,
         },
         corner_radius: match g.corners {
             Corners::Rounded => OverlayConfig::default().corner_radius,

@@ -593,7 +593,7 @@
         }
         kick();
       }),
-      // A file dropped on Glow goes to the notch, which asks what to do with it.
+      // What's dropped on Glow goes to the notch, which keeps it in its Files tab.
       // Our own drop handler's events (the browser's own one turns files away).
       onFileDrag((p) => {
         wake();
@@ -605,7 +605,12 @@
           ch.bh = 0;
           ch.set("confused");
           settle(1.4);
-        } else if (p.type === "drop" && p.paths.length) {
+        } else if (p.type === "drop" && !p.paths.length) {
+          pulling = 0;
+          ch.bh = 0;
+          ch.set("confused");
+          settle(1.4);
+        } else if (p.type === "drop") {
           pulling = 0;
           ch.bh = 0;
           ch.squash(1);
@@ -617,7 +622,7 @@
               say(
                 ok
                   ? { kind: "said", emoji: "📥", title: "Sent up to the notch", secs: 2 }
-                  : { kind: "said", emoji: "💡", title: "Turn the notch on", sub: "The notch asks what to do with a file. Turn it on in Settings → Notch.", secs: 5 },
+                  : { kind: "said", emoji: "💡", title: "Turn the notch on", sub: "The notch keeps what you drop on me. Turn it on in Settings → Notch.", secs: 5 },
               ),
             )
             .catch(() => {});

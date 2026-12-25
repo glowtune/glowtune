@@ -49,7 +49,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "lyrics", name: "Lyrics style in the desktop scene", label: "Style in the desktop scene", words: "bold flow karaoke outline sticker stars depth rain orbit shards tags code melt" },
   // Desktop scene
   { section: "scene", name: "Desktop scene", words: "wallpaper background live stage full screen f11" },
-  { section: "scene", name: "Where it sits", words: "as your wallpaper behind icons desktop real wallpaper layer wallpaper engine lively behind your windows move lyrics and clock arrange wallpaper style lyrics style clock style background" },
+  { section: "scene", name: "Where it sits", words: "as your wallpaper behind icons desktop real wallpaper layer wallpaper engine lively behind your windows move lyrics and clock arrange wallpaper style lyrics style clock style background none no background only lyrics just lyrics see-through transparent my own windows wallpaper" },
   { section: "scene", name: "Lighter desktop scene (preview)", words: "native scene memory ram light lighter beta preview browser wallpaper" },
   { section: "scene", name: "What the scene shows", label: "Show", words: "clock lyrics album art cover card recent up next dock motion emoji beat pulse" },
   { section: "scene", name: "Scene screen", label: "Screen", words: "monitor display all screens second screen" },
@@ -77,6 +77,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "services", name: "Block ads and trackers", words: "adblock ads advertisements skip" },
   // Themes (theme editor)
   { section: "themes", name: "Use the theme's colors", label: "Use the theme’s colors", words: "album art colors adaptive colours" },
+  { section: "themes", name: "Window look", words: "liquid glass blur transparent see through apple acrylic windows album tint" },
   { section: "themes", name: "Themes", words: "theme pick choose look appearance" },
   { section: "themes", name: "Import or export a theme", label: "Import theme", words: "import export share file toml" },
   { section: "themes", name: "Theme name", label: "Name", words: "rename" },
@@ -85,7 +86,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "themes", name: "Text color", label: "Text", words: "text colour ink" },
   { section: "themes", name: "Glass tint strength", words: "opacity transparency see through" },
   { section: "themes", name: "Corner radius", words: "rounded corners round" },
-  { section: "themes", name: "Light formation", words: "glow shape effect ambient still pulse orbit lava lamp comet aurora bars neon tide" },
+  { section: "themes", name: "Light formation", words: "glow shape effect ambient still pulse orbit lava lamp comet aurora bars neon tide infinity mirror bands stripes flames fire roses rose vine thorns chrome flowers christmas xmas garland pine lights holiday snow halloween pumpkin spooky bats season" },
   { section: "themes", name: "Formation speed", words: "glow speed fast slow" },
   { section: "themes", name: "Formation strength", words: "glow strength intensity" },
   { section: "themes", name: "Reverse motion", words: "direction backwards reverse glow" },
@@ -94,7 +95,7 @@ export const SETTINGS: SettingEntry[] = [
   { section: "themes", name: "Beat reaction", words: "beat pulse bass react music" },
   { section: "themes", name: "Color drift", words: "colour drift shift change" },
   { section: "themes", name: "Rounded glow corners", words: "corners round" },
-  { section: "themes", name: "Particle style", words: "particles dots stars dust embers snow fireflies bubbles" },
+  { section: "themes", name: "Particle style", words: "particles dots stars dust embers snow fireflies bubbles rain petals" },
   { section: "themes", name: "Particle amount", words: "particles count density how many" },
   { section: "themes", name: "Particle size", words: "particles big small" },
   { section: "themes", name: "Particle speed", words: "particles fast slow" },
@@ -111,6 +112,9 @@ export const SETTINGS: SettingEntry[] = [
   { section: "notch", name: "Notch", words: "notch island top dynamic mac menu bar mini player hover peek" },
   { section: "notch", name: "Notch shape", label: "Notch", words: "island rounded pill shape" },
   { section: "notch", name: "Who sits in the notch", words: "glow buddy character vinyl cover" },
+  { section: "notch", name: "Notch glass", label: "When open", words: "liquid glass melt black see through transparent clear blur finish open" },
+  { section: "notch", name: "Light from the notch", label: "Notch", words: "light wave edge glow line agent starts done ask amber green blue volume reminder focus timer break" },
+  { section: "notch", name: "Time's up sound", label: "Notch", words: "reminder focus break alarm countdown timer time is up ring chime rise woody bowl tone" },
   { section: "notch", name: "AI agents", words: "claude code codex antigravity gemini copilot cursor connect hooks agent permission" },
   { section: "notch", name: "Ding when it's done", words: "bell sound agent finished your turn" },
   { section: "notch", name: "Glow on the desktop", words: "desktop pet buddy float corner moons agents bubble throw drag" },
@@ -125,13 +129,15 @@ export const SETTINGS: SettingEntry[] = [
   { section: "keys", name: "Your own hotkeys", words: "custom key bind binds keybind keybinds rebind remap change hotkey shortcut second own add key shift f-key" },
   // About
   { section: "about", name: "Replay the intro", words: "tutorial tour welcome intro walkthrough guide help start setup video" },
+  { section: "about", name: "Support Glowtune", words: "donate donation ko-fi kofi coffee tip sponsor star github money" },
+  { section: "about", name: "Instagram", words: "instagram insta social follow videos reels community" },
   { section: "about", name: "Discord", words: "discord server community chat join invite help share themes" },
   { section: "about", name: "Updates",words: "update new version upgrade check for updates release notes" },
   { section: "about", name: "Check for updates automatically", label: "Check automatically", words: "update auto" },
   { section: "about", name: "Report a bug", label: "Found a bug?", words: "bug report issue help contact" },
   // Feedback
   { section: "feedback", name: "Send feedback", label: "Give us your feedback", words: "feedback message bug report complaint idea feature request review contact support email help" },
-  { section: "feedback", name: "Rate Glowtune", label: "Other ways", words: "rate review stars microsoft store github issue discord" },
+  { section: "feedback", name: "Rate Glowtune", label: "Other ways", words: "rate review stars microsoft store github issue discord instagram" },
   { section: "about", name: "Version", label: "Glowtune", words: "about version" },
 ];
 

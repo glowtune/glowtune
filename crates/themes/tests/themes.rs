@@ -119,6 +119,12 @@ fn glow_effects_roundtrip_and_repair_invalid_values() {
         ("bars", GlowEffect::Bars),
         ("neon", GlowEffect::Neon),
         ("tide", GlowEffect::Tide),
+        ("infinity", GlowEffect::Infinity),
+        ("bands", GlowEffect::Bands),
+        ("flames", GlowEffect::Flames),
+        ("roses", GlowEffect::Roses),
+        ("christmas", GlowEffect::Christmas),
+        ("halloween", GlowEffect::Halloween),
     ] {
         let (theme, warnings) = parse(&format!("[glow]\neffect = '{name}'\neffect_speed = 2.5"));
         assert!(warnings.is_empty());
@@ -157,6 +163,8 @@ fn particles_roundtrip_defaults_and_numeric_repair() {
         ("snow", ParticleStyle::Snow),
         ("fireflies", ParticleStyle::Fireflies),
         ("bubbles", ParticleStyle::Bubbles),
+        ("rain", ParticleStyle::Rain),
+        ("petals", ParticleStyle::Petals),
     ] {
         let (theme, warnings) = parse(&format!(
             "[glow]\nparticles = '{name}'\nparticle_density = 0.8\nparticle_size = 2.5\nparticle_speed = 1.4\nparticle_sparkle = 0.2\neffect_strength = 0.6\nreverse_motion = true"

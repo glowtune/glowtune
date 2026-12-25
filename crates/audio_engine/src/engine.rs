@@ -324,6 +324,7 @@ fn session(
     let mut out: Vec<f32> = Vec::new();
     // The window's volume has been a whisper since this moment.
     let mut whispered_at: Option<Instant> = None;
+    let mut watch = sessions::Watch::new(pid);
     let mut last_upkeep = Instant::now() - Duration::from_secs(1);
     let mut last_device_check = Instant::now();
     let mut last_beat_check = Instant::now();
@@ -390,7 +391,7 @@ fn session(
         let every = if whispered_at.is_some() { 500 } else { 100 };
         if last_upkeep.elapsed() >= Duration::from_millis(every) {
             last_upkeep = Instant::now();
-            whispered_at = upkeep(pid, remembered, whispered_at);
+            whispered_at = upkeep(&mut watch, remembered, whispered_at);
         }
         if last_device_check.elapsed() >= Duration::from_secs(2) {
             last_device_check = Instant::now();
@@ -512,15 +513,17 @@ fn session(
 
 /// Re-applies the whisper. Returns since when it has been in place.
 fn upkeep(
-    pid: u32,
+    watch: &mut sessions::Watch,
     remembered: &Mutex<Vec<(u32, f32)>>,
     whispered_at: Option<Instant>,
 ) -> Option<Instant> {
-    let tree = sessions::process_tree(pid);
     let Ok(mut remembered) = remembered.lock() else {
         return None;
     };
-    match sessions::whisper(&tree, &mut remembered) {
+    let whispered = watch
+        .volumes()
+        .and_then(|found| sessions::whisper(&found, &mut remembered));
+    match whispered {
         // No session yet: nothing plays, nothing to capture.
         Ok((0, _)) => None,
         Ok((_, 0)) => whispered_at.or_else(|| Some(Instant::now())),

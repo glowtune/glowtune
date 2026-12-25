@@ -20,6 +20,9 @@ pub mod motion;
 
 #[cfg(windows)]
 mod fonts;
+/// Liquid glass behind a window.
+#[cfg(windows)]
+pub mod glass;
 #[cfg(windows)]
 mod gpu;
 #[cfg(windows)]

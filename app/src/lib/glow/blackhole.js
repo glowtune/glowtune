@@ -65,6 +65,9 @@ export class Drop {
     this.LF = document.createElement("canvas");
     this.rm = typeof matchMedia != "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
     this.box = { w: 610, h: 206, r: 28, R: 15, gxOff: -305 + 56, gy: 54 };
+    // Set: once it's swallowed, the notch springs to this look and stays there
+    // (hooks.kept) instead of opening the box.
+    this.to = null;
     this.S = null;
     this.ch = new Glow(1, 11, "idle");
     this.ch.bh = 0;
@@ -221,6 +224,14 @@ export class Drop {
       S.flow = [];
     });
     this.at(0.4, () => ch.set("happy"));
+    if (this.to) {
+      this.at(0.42, () => {
+        S.rest = this.to;
+        this.setMode("rest");
+        this.hooks.kept?.();
+      });
+      return;
+    }
     this.at(1.05, () => {
       this.setMode("box");
       this.hooks.box?.();
@@ -320,7 +331,10 @@ export class Drop {
     S.shocks = S.shocks.filter((s) => s.u < 1);
     S.flash = max(0, S.flash - DT * 3.2);
     // Back at rest and still: done.
-    const still = S.mode === "rest" && abs(S.nw[0] - L.w) < 0.6 && abs(S.nh[0] - L.h) < 0.6 && abs(S.gR[0] - L.R) < 0.3 && S.starA < 0.02 && !S.flow.length;
+    // Opening onto a tab: the real notch takes over as soon as it's that size.
+    const landed = this.to && S.rest === this.to;
+    const near = landed ? 2 : 0.6;
+    const still = S.mode === "rest" && abs(S.nw[0] - L.w) < near && abs(S.nh[0] - L.h) < near && abs(S.gR[0] - L.R) < near / 2 && S.starA < (landed ? 0.15 : 0.02) && !S.flow.length;
     S.calm = still ? S.calm + DT : 0;
   }
 
@@ -334,7 +348,7 @@ export class Drop {
       this.acc -= DT;
       this.step();
     }
-    if (this.S.calm > 0.25) {
+    if (this.S.calm > (this.to && this.S.rest === this.to ? 0 : 0.25)) {
       this.S = null;
       this.last = 0;
       this.acc = 0;

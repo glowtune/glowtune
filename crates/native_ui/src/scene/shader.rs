@@ -175,7 +175,7 @@ pub(crate) struct Renderer {
     pub software: bool,
 }
 
-fn compile(src: &str, entry: PCSTR, target: PCSTR, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn compile(src: &str, entry: PCSTR, target: PCSTR, name: &str) -> Result<Vec<u8>> {
     unsafe {
         let mut code: Option<ID3DBlob> = None;
         let mut errors: Option<ID3DBlob> = None;

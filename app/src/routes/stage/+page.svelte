@@ -23,7 +23,10 @@
   import DotWall from "$lib/DotWall.svelte";
   import LivingWall from "$lib/LivingWall.svelte";
   import AuroraWall from "$lib/AuroraWall.svelte";
+  import LightWall from "$lib/LightWall.svelte";
   import AsciiWall from "$lib/AsciiWall.svelte";
+  import ClockLook, { clockBox } from "$lib/ClockLook.svelte";
+  import ArtLook from "$lib/ArtLook.svelte";
   import FittedCover from "$lib/FittedCover.svelte";
   import SceneMenu, { type SceneSettings } from "$lib/SceneMenu.svelte";
   import PlayerControls from "$lib/PlayerControls.svelte";
@@ -31,8 +34,11 @@
   import UpNext from "$lib/UpNext.svelte";
   import { saveLyricCard } from "$lib/lyricCard";
   import { movable } from "$lib/movable";
-  import { LYRICS, CLOCKS, WALLS, type Choice } from "$lib/sceneLooks";
-  import { lookFromSettings, setScreenLook, splitPatch, type ScreenLook } from "$lib/screens";
+  import WallpaperPanel from "$lib/WallpaperPanel.svelte";
+  import {
+    LOOK_FIELDS, lookFromSettings, looksIn, setScreenLook, setWallLook, splitPatch, wallLook, withLook,
+    type ScreenLook, type ShuffleKey, type Shuffles,
+  } from "$lib/screens";
 
   type LyricsStyle = "flow" | "bold" | "karaoke" | "outline" | "sticker" | "stars" | "depth" | "rain" | "orbit";
   type Settings = SceneSettings & { stageEnabled: boolean; stageLyricsStyle: LyricsStyle };
@@ -74,72 +80,44 @@
   const MENU_NAME = each ? `scene@${screenId}` : "scene";
   const lyr = new LyricsFollower();
   let settings = $state<Settings | null>(null);
-  // The wallpaper's own look: its styles (lyrics, clock, background) and what
-  // it shows (lyrics, clock, moving background, beat, emoji), picked in the
-  // style panel while moving its lyrics and clock. Until a first pick it
-  // follows the app's; that pick copies all of them, so none stays linked.
-  // (Presets and the scene menu change the app's, not these.)
-  const LOOK_STYLES = ["stageLyricsStyle", "stageClockStyle", "stageWallpaper"] as const;
-  const LOOK_SHOWS = ["stageLyrics", "stageEmoji", "stageClock", "stageMotion", "stageBeat"] as const;
-  type WallLook = Record<(typeof LOOK_STYLES)[number], string> & Partial<Record<(typeof LOOK_SHOWS)[number], boolean>>;
-  const LOOK_KEY = "glowtune.look.wallpaper";
-  // (Each screen its own: the screen's look instead.)
-  let wallLook = $state<WallLook | null>(asWallpaper && !each ? loadWallLook() : null);
+  // Whose look this page draws: this screen's (each screen its own) or the
+  // wallpaper's one look, both kept in the settings (screens.rs); else the
+  // settings themselves. The wallpaper never shares one with the scene behind
+  // your windows.
   const screenLook = $derived(
-    each ? ((settings?.screenLooks as ScreenLook[] | undefined)?.find((l) => l.screen === screenId) ?? null) : null,
+    each && settings ? (looksIn(settings, asWallpaper).find((l) => l.screen === screenId) ?? null) : null,
   );
-  /** The styles this page draws with: the settings, with this screen's or the wallpaper's own on top. */
-  const styles = $derived.by(() => {
-    const own = screenLook ?? wallLook;
-    return settings && own ? ({ ...settings, ...own } as Settings) : settings;
+  const ownLook = $derived.by(() => {
+    if (!settings) return null;
+    return screenLook ?? (asWallpaper ? wallLook(settings) : null);
   });
-  const LOOK_GROUPS: { key: (typeof LOOK_STYLES)[number]; name: string; list: Choice[] }[] = [
-    { key: "stageLyricsStyle", name: "Lyrics", list: LYRICS },
-    { key: "stageClockStyle", name: "Clock", list: CLOCKS },
-    { key: "stageWallpaper", name: "Background", list: WALLS },
-  ];
-  const LOOK_TOGGLES: { key: (typeof LOOK_SHOWS)[number]; name: string }[] = [
-    { key: "stageLyrics", name: "Lyrics" },
-    { key: "stageEmoji", name: "Emoji in the lyrics" },
-    { key: "stageClock", name: "Clock" },
-    { key: "stageMotion", name: "Moving background" },
-    { key: "stageBeat", name: "Pulse to the beat" }, // only for the backgrounds that do
-  ];
-  function loadWallLook(): WallLook | null {
+  /** The styles this page draws with: the settings, with its own look on top. */
+  const styles = $derived(settings && ownLook ? withLook(settings, ownLook) : settings);
+  type ShowKey = "stageLyrics" | "stageEmoji" | "stageClock" | "stageMotion" | "stageBeat";
+  const shows = (key: ShowKey) => (styles?.[key] as boolean | undefined) ?? true;
+  /** Older versions kept the wallpaper's look in this page's own storage. */
+  function oldWallLook(): Record<string, string | boolean> | null {
     try {
-      const v = JSON.parse(localStorage.getItem(LOOK_KEY) ?? "null");
-      const ok = v && LOOK_STYLES.every((k) => typeof v[k] === "string");
-      if (!ok) return null;
-      for (const k of LOOK_SHOWS) if (typeof v[k] !== "boolean") delete v[k];
-      return v;
+      const v = JSON.parse(localStorage.getItem("glowtune.look.wallpaper") ?? "null");
+      if (!v || typeof v !== "object") return null;
+      const seed: Record<string, string | boolean> = {};
+      for (const k of ["stageLyricsStyle", "stageClockStyle", "stageWallpaper"]) if (typeof v[k] === "string") seed[k] = v[k];
+      for (const k of ["stageLyrics", "stageEmoji", "stageClock", "stageMotion", "stageBeat"]) if (typeof v[k] === "boolean") seed[k] = v[k];
+      return seed;
     } catch {
       return null;
     }
   }
-  /** On or off for the wallpaper: what it shows now (its own, or the app's). */
-  const shows = (key: (typeof LOOK_SHOWS)[number]) => (styles?.[key] as boolean | undefined) ?? true;
-  function setWallLook(key: keyof WallLook, value: string | boolean) {
-    if (!styles) return;
-    if (each) {
-      saveHere({ [key]: value });
-      return;
-    }
-    const look: WallLook = {
-      stageLyricsStyle: styles.stageLyricsStyle,
-      stageClockStyle: styles.stageClockStyle,
-      stageWallpaper: styles.stageWallpaper,
-    };
-    for (const k of LOOK_SHOWS) look[k] = shows(k);
-    wallLook = { ...look, [key]: value };
-    try {
-      localStorage.setItem(LOOK_KEY, JSON.stringify(wallLook));
-    } catch {}
+  /** A new look now: one section, or every one that shuffles (this screen, this place). */
+  function roll(k?: ShuffleKey) {
+    invoke("shuffle_roll", { section: k ?? null, wallpaper: asWallpaper, screen: screenId }).catch(() => {});
   }
-  function useAppStyles() {
-    wallLook = null;
-    try {
-      localStorage.removeItem(LOOK_KEY);
-    } catch {}
+  /** The wallpaper takes the look the scene has behind your windows, once. */
+  function copyFromWindow() {
+    if (!settings) return;
+    const from = (each && looksIn(settings, false).find((l) => l.screen === screenId)) || lookFromSettings(settings, "");
+    const fields = each ? LOOK_FIELDS : LOOK_FIELDS.filter((k) => k !== "artworkColors" && k !== "customColors");
+    void saveHere(Object.fromEntries(fields.map((k) => [k, from[k]])));
   }
   let covered = $state(false);
   let full = $state(false);
@@ -274,6 +252,8 @@
         localStorage.getItem(LAYOUT_KEY) ??
         (each ? localStorage.getItem(LAYOUT_BASE) : null) ??
         (asWallpaper ? localStorage.getItem("glowtune.layout") : null);
+      // From here on the wallpaper's is its own.
+      if (asWallpaper && raw && localStorage.getItem(LAYOUT_KEY) === null) localStorage.setItem(LAYOUT_KEY, raw);
       const saved: Partial<Record<Block, Pos>> = JSON.parse(raw ?? "{}");
       // Older saves could hold only a width or only a height: drop those half
       // sizes (positions stay) so blocks never get stuck half-sized.
@@ -373,15 +353,34 @@
   function resizeMove(e: PointerEvent) {
     if (!sizing) return;
     const { id, edge, s } = sizing;
-    const [minW, minH] = MIN[id];
+    const orb = id === "dock" && dockStyle === "orb";
+    const [minW, minH] = orb ? [44, 44] : MIN[id];
     const p = { ...pos(id) };
     // Both sizes are always stored, so content can adapt to width and height.
     const mx = (e.clientX - sizing.x) / s;
     const my = (e.clientY - sizing.y) / s;
     const dx = edge.includes("e") ? mx : edge.includes("w") ? -mx : 0;
     const dy = edge.includes("s") ? my : edge.includes("n") ? -my : 0;
-    p.w = (Math.max(minW, sizing.w + dx) / innerWidth) * 100;
-    p.h = (Math.max(minH, sizing.h + dy) / innerHeight) * 100;
+    if (orb) {
+      // The Orb is a circle: any edge or corner sets one size, the orb itself.
+      const d = dx && dy ? (dx + dy) / 2 : dx || dy;
+      const size = Math.max(minW, sizing.h + d);
+      p.w = (size / innerWidth) * 100;
+      p.h = (size / innerHeight) * 100;
+    } else if (id === "clock" && newClock) {
+      // Flip, Dial and Ring keep their shape: any edge or corner makes the
+      // whole clock smaller or bigger.
+      const [bw, bh] = clockBox(newClock, Boolean(timeParts.suffix));
+      const byW = (sizing.w + dx) / bw;
+      const byH = (sizing.h + dy) / bh;
+      const want = edge.length === 2 ? (byW + byH) / 2 : edge === "e" || edge === "w" ? byW : byH;
+      const u = Math.min(Math.max(minH / bh, want), innerWidth / bw, innerHeight / bh);
+      p.w = ((u * bw) / innerWidth) * 100;
+      p.h = ((u * bh) / innerHeight) * 100;
+    } else {
+      p.w = (Math.max(minW, sizing.w + dx) / innerWidth) * 100;
+      p.h = (Math.max(minH, sizing.h + dy) / innerHeight) * 100;
+    }
     setPos(id, p);
     // Where the layout put the new size, then shift it so the edge you
     // didn't grab stays where it was.
@@ -460,11 +459,6 @@
       saveLayout();
     }
   }
-  /** The wallpaper's "Back to default": its layout and its own look both. */
-  function resetWallpaper() {
-    resetLayout();
-    if (!each) useAppStyles();
-  }
   // ── Presets ── a saved look carries this page's layout along with the
   // settings; applying one puts every block back (on every screen).
   // (Each screen its own: every screen's layout, by its look's id.)
@@ -532,6 +526,19 @@
   let now = $state(Date.now());
 
   let searchOpen = $state(false);
+  // The Orb opens when you point at it and closes a moment AFTER you leave,
+  // so being a little off its edge does not shut it in your face.
+  let orbOpen = $state(false);
+  let orbTimer: ReturnType<typeof setTimeout> | undefined;
+  const ORB_GRACE_MS = 1400;
+  function orbEnter() {
+    clearTimeout(orbTimer);
+    orbOpen = true;
+  }
+  function orbLeave() {
+    clearTimeout(orbTimer);
+    orbTimer = setTimeout(() => (orbOpen = false), ORB_GRACE_MS);
+  }
   let searchBtn: HTMLButtonElement | undefined = $state();
   let panelOpen = $state(false);
   let target = $state<ServiceId>(loadTarget());
@@ -540,6 +547,19 @@
   });
 
   const track = $derived(np.track);
+  // Between two songs the player can report "nothing playing" for a moment
+  // (skipping by hand does). Keep the album card on the last song through
+  // that, so it is not torn down and rebuilt without its song-change animation.
+  let heldTrack = $state<typeof track>(null);
+  $effect(() => {
+    if (track) {
+      heldTrack = track;
+      return;
+    }
+    const t = setTimeout(() => (heldTrack = null), 4000);
+    return () => clearTimeout(t);
+  });
+  const cardTrack = $derived(track ?? heldTrack);
   // A screen with its own look: its own colours, or the album's (never the shared custom ones).
   // (Set on `np` for this window, so every part of the scene, lyric styles
   // included, takes them.)
@@ -658,10 +678,12 @@
         full = fullscreen;
       })
       .catch(() => {});
-    invoke<Settings>("get_settings").then((s) => (settings = s));
-    // A pick on the main screen's wallpaper reaches the other screens too.
+    invoke<Settings>("get_settings").then(async (s) => {
+      settings = s;
+      // The wallpaper's first time here: a look of its own from now on.
+      if (asWallpaper && !s.wallLook) settings = await invoke<Settings>("start_wall_look", { seed: oldWallLook() });
+    }).catch(() => {});
     const lookChanged = (e: StorageEvent) => {
-      if (asWallpaper && !each && e.key === LOOK_KEY) wallLook = loadWallLook();
       // All screens with one look: what you move on the main screen moves on
       // the others too (they share the layout); each screen its own has its own key.
       if (e.key === LAYOUT_KEY) layout = loadLayout();
@@ -690,6 +712,14 @@
   // The song's video plays muted behind everything, following the song:
   // paused with it, hidden-and-paused when the scene is covered, and nudged
   // back in sync only when it drifts (seeking a video is not free).
+  /** Background "None": nothing behind the lyrics and the clock, so the user's
+   *  own wallpaper shows. Only as the wallpaper (else it's the album art). */
+  const bare = $derived(asWallpaper && styles?.stageWallpaper === "none");
+  // (Told once per change, not at every change of the settings.)
+  const seeThrough = $derived(settings ? bare : null);
+  $effect(() => {
+    if (seeThrough !== null) invoke("stage_clear", { on: seeThrough }).catch(() => {});
+  });
   const wantVideo = $derived(styles?.stageWallpaper === "video");
   const wantSilk = $derived(styles?.stageWallpaper === "silk");
   const wantDots = $derived(styles?.stageWallpaper === "dots");
@@ -698,8 +728,10 @@
   const wantLiving = $derived(styles?.stageWallpaper === "living");
   const wantAurora = $derived(styles?.stageWallpaper === "aurora");
   const wantAscii = $derived(styles?.stageWallpaper === "ascii");
+  const wantCaustics = $derived(styles?.stageWallpaper === "caustics");
+  const wantLightWall = $derived(wantCaustics);
   /** Backgrounds that move with the kick (their "Pulse to the beat" switch). */
-  const BEAT_WALLS = [...SHADER_WALLS, "dots", "living", "aurora", "ascii"];
+  const BEAT_WALLS = [...SHADER_WALLS, "dots", "living", "aurora", "ascii", "caustics"];
   const wantWater = $derived(SHADER_WALLS.includes(styles?.stageWallpaper ?? ""));
   // A big copy of the cover (Windows only gives a 150 px thumbnail): the
   // album card and the Water wallpaper show it; the small one until then.
@@ -720,6 +752,12 @@
     };
   });
   const artSrc = $derived(bigArt ?? track?.artUrl ?? null);
+  // The album look keeps the last cover through a moment of "no track" (see cardTrack).
+  let heldArt = $state<string | null>(null);
+  $effect(() => {
+    if (artSrc) heldArt = artSrc;
+  });
+  const lookSrc = $derived(artSrc ?? (track ? null : heldArt));
   /** A cover that won't load: the big one falls back to the small one; the
    *  small one hides, and the card shows the song's colours instead. */
   function artFailed(e: Event) {
@@ -729,6 +767,18 @@
   }
   const artStyle = $derived(styles?.stageArtStyle ?? "tilt");
   const dockStyle = $derived(styles?.stageDockStyle ?? "bar");
+  const clockStyle = $derived(styles?.stageClockStyle ?? "outline");
+  const NEW_CLOCKS = ["flip", "dial", "ring"] as const;
+  const NEW_ARTS = ["cassette", "cd", "polaroid", "stack"] as const;
+  const newClock = $derived(NEW_CLOCKS.find((k) => k === clockStyle) ?? null);
+  const newArt = $derived(NEW_ARTS.find((k) => k === artStyle) ?? null);
+  /** The Wave dock's bars: a fixed shape per song title (nothing is stored). */
+  const waveBars = $derived.by(() => {
+    let h = 7;
+    for (const ch of track?.title ?? "") h = (h * 31 + ch.charCodeAt(0)) % 9973;
+    const p = (h % 100) / 25;
+    return Array.from({ length: 72 }, (_, i) => Math.round(Math.min(1, 0.3 + 0.7 * Math.abs(Math.sin(i * 0.37 + p) * Math.sin(i * 0.11 + 1.3 + p) + 0.25 * Math.sin(i * 0.9 + p)))* 100));
+  });
   /** The album card (a screen's own look can hide it). */
   const showCard = $derived((styles as Record<string, unknown> | null)?.stageCard !== false);
   /** Silk's hole goes around whatever is on screen, wherever it was moved. */
@@ -912,17 +962,49 @@
     untrack(() => syncVideo());
   });
 
-  /** A change from this screen's menus. Each screen its own: what belongs to a
-   *  screen's look goes to this screen's (its own command), the rest is shared. */
-  async function saveHere(patch: Partial<SceneSettings> & Record<string, unknown>) {
-    if (!each || !screenId || !settings) return save(patch);
-    const [mine, rest] = splitPatch(patch);
-    if (Object.keys(mine).length) {
-      const look = { ...(screenLook ?? lookFromSettings(settings, screenId)), ...mine } as ScreenLook;
-      const others = ((settings.screenLooks as ScreenLook[] | undefined) ?? []).filter((l) => l.screen !== look.screen);
-      settings = { ...settings, screenLooks: [...others, look] };
+  /** The wallpaper on or off on one screen (its side panel's switches). Off on
+   *  this one: `next`, a screen it's still on, gets the panel first. */
+  async function wallOn(id: string, on: boolean, next?: string) {
+    if (!settings) return;
+    if (next !== undefined) {
       try {
-        settings = await setScreenLook<Settings>(look);
+        await invoke("stage_arrange", { screen: next });
+      } catch {
+        return; // the panel would be gone with its screen
+      }
+    }
+    const list = looksIn(settings, true);
+    const look: ScreenLook = { ...(list.find((l) => l.screen === id) ?? wallLook(settings)), screen: id, off: !on };
+    settings = { ...settings, wallLooks: [...list.filter((l) => l.screen !== id), look] };
+    try {
+      settings = await setScreenLook<Settings>(look, true);
+    } catch {}
+  }
+
+  /** A change from this screen's menus: what belongs to its own look goes there
+   *  (its own command), the rest is shared. */
+  async function saveHere(patch: Partial<SceneSettings> & Record<string, unknown>) {
+    if (!ownLook && !each) return save(patch);
+    if (!settings) return;
+    const [mine, rest] = splitPatch(patch, settings.shuffle as Shuffles | undefined);
+    if (!each)
+      for (const k of ["artworkColors", "customColors"] as const)
+        if (k in mine) {
+          rest[k] = mine[k];
+          delete mine[k];
+        }
+    if (Object.keys(mine).length) {
+      const base = ownLook ?? lookFromSettings(settings, screenId ?? "");
+      const look = { ...base, ...mine } as ScreenLook;
+      if (each) {
+        look.screen = screenId ?? "";
+        const list = [...looksIn(settings, asWallpaper).filter((l) => l.screen !== look.screen), look];
+        settings = asWallpaper ? { ...settings, wallLooks: list } : { ...settings, screenLooks: list };
+      } else {
+        settings = { ...settings, wallLook: look };
+      }
+      try {
+        settings = await (each ? setScreenLook<Settings>(look, asWallpaper) : setWallLook<Settings>(look));
       } catch {}
     }
     if (Object.keys(rest).length) await save(rest);
@@ -944,9 +1026,8 @@
     searchOpen = false;
   }
 
-  // Microphone with sparkles: the lyrics view.
-  const MIC =
-    "M9.5 13.5 4 19a1.4 1.4 0 0 0 2 2l5.5-5.5M14 4.5a4 4 0 1 1-4.5 4.5 4 4 0 0 1 4.5-4.5zM11 8l5 5M19 3v3M17.5 4.5h3M21 9v2M20 10h2";
+  // Three lines of lyrics, the middle one the line being sung: the lyrics view.
+  // Off, the three are even; on, the outer two dim and the middle one is bold.
 
   function toggleFull() {
     invoke("stage_fullscreen", { on: !full }).catch(() => {});
@@ -1039,7 +1120,7 @@
       onwheel={(e) => resize(id, e)}
     >
       <span>{BLOCK_NAMES[id]}</span>
-      {#each EDGES as [edge, label]}
+      {#each id === "dock" && dockStyle === "orb" ? [] : EDGES as [edge, label]}
         <i
           class="rz rz-{edge}"
           role="presentation"
@@ -1066,6 +1147,8 @@
   class:editing
   class:moving
   class:as-wallpaper={asWallpaper}
+  class:bare
+  class:out={arranging || full}
   class:has-recent={primary && (settings?.stageRecent ?? true)}
   class:has-upcoming={primary && (settings?.stageUpcoming ?? true)}
   style:--c1={palette[0]}
@@ -1073,7 +1156,8 @@
   style:--c3={palette[2] ?? palette[1] ?? palette[0]}
 >
   <!-- Wall: the album washed across the screen. -->
-  <div class="wall" class:silky={wantSilk && !videoId} class:watery={(wantWater || wantCover || wantDots || wantLiving || wantAurora || wantAscii) && !videoId} class:under-video={Boolean(videoId && videoReady)} aria-hidden="true">
+  {#if !bare}
+  <div class="wall" class:silky={wantSilk && !videoId} class:watery={(wantWater || wantCover || wantDots || wantLiving || wantAurora || wantAscii || wantLightWall) && !videoId} class:under-video={Boolean(videoId && videoReady)} aria-hidden="true">
     {#if wantCover && !videoId}
       <!-- Cover: just the album cover, still, on a dark wall. -->
       {#key artSrc}
@@ -1093,6 +1177,9 @@
     {/if}
     {#if wantAurora && !videoId}
       <AuroraWall colors={palette} src={artSrc} running={motion} beat={shows("stageBeat")} />
+    {/if}
+    {#if wantLightWall && !videoId}
+      <LightWall colors={palette} src={artSrc} running={motion} beat={shows("stageBeat")} look="caustics" />
     {/if}
     {#if wantAscii && !videoId}
       <AsciiWall src={artSrc} running={motion} beat={shows("stageBeat")} />
@@ -1121,10 +1208,14 @@
     </div>
     <div class="field f1"></div>
     <div class="field f2"></div>
-    {#if cinema && !videoId}
-      {#key track?.artUrl}
-        {#if track?.artUrl}
-          <img class="poster" src={track.artUrl} alt="" transition:fade={{ duration: 1200 }} />
+    <!-- The lyrics view's picture on the right. A wallpaper that already
+         shows the cover (Cover, Water, Aurora, Silk, …) is the picture: a
+         second copy beside it was the "double image". It uses the big copy
+         of the cover, not the 150 px thumbnail, so it is never blocky. -->
+    {#if cinema && !videoId && !(wantWater || wantCover || wantDots || wantLiving || wantAurora || wantAscii || wantLightWall || wantSilk)}
+      {#key artSrc}
+        {#if artSrc}
+          <img class="poster" src={artSrc} alt="" transition:fade={{ duration: 1200 }} />
         {/if}
       {/key}
     {/if}
@@ -1144,10 +1235,14 @@
     {/if}
     <div class="veil" class:over-video={videoId && videoReady}></div>
   </div>
+  {/if}
 
   {#if shows("stageClock")}
     <header class="clock {styles?.stageClockStyle ?? 'outline'}" style:translate={moveOf("clock")} style:scale={scaleOf("clock")} style:width={widthOf("clock")} style:height={heightOf("clock")} class:wset={!!cur().clock?.w} class:hset={!!cur().clock?.h} class:sel={editing && selected === "clock"}>
       {@render grip("clock")}
+      {#if newClock}
+        <ClockLook kind={newClock} time={timeParts.time} suffix={timeParts.suffix} date={dateText} {progress} title={track?.title ?? ""} active={!covered} sized={Boolean(cur().clock?.w && cur().clock?.h)} />
+      {:else}
       <p class="date">{dateText}</p>
       <svg class="face" viewBox="0 0 1000 360" role="img" aria-label={`${timeParts.time} ${timeParts.suffix}`}>
         <defs>
@@ -1163,18 +1258,23 @@
         <text x="500" y="318" text-anchor="middle">{timeParts.time}</text>
       </svg>
       {#if timeParts.suffix}<p class="suffix">{timeParts.suffix}</p>{/if}
+      {/if}
     </header>
   {/if}
 
   <section class="now" class:no-lyrics={!showLyrics}>
-    {#if track}
+    {#if cardTrack}
+      {@const tr = cardTrack}
       <figure class="card art-{artStyle}" class:gone={!showCard} class:spinning={live} style:translate={moveOf("card")} style:scale={scaleOf("card")} style:width={widthOf("card")} style:height={heightOf("card")} class:wset={!!cur().card?.w} class:hset={!!cur().card?.h} class:sel={editing && selected === "card"}>
         {@render grip("card")}
-        {#if artStyle === "glow" && track.artUrl}
-          {#key track.artUrl}
-            <img class="halo" src={track.artUrl} alt="" aria-hidden="true" transition:fade={{ duration: 900 }} />
+        {#if artStyle === "glow" && tr.artUrl}
+          {#key tr.artUrl}
+            <img class="halo" src={tr.artUrl} alt="" aria-hidden="true" transition:fade={{ duration: 900 }} />
           {/key}
         {/if}
+        {#if newArt}
+          <ArtLook kind={newArt} src={lookSrc} songKey={`${tr.title}|${tr.artist}`} coverKey={tr.artUrl ?? ""} title={tr.title} playing={live} />
+        {:else}
         <div class="art">
           {#key artSrc}
             {#if artSrc}
@@ -1185,9 +1285,10 @@
           {/key}
           <div class="sheen"></div>
         </div>
+        {/if}
         <figcaption>
-          <span class="t">{track.title}</span>
-          <span class="a">{track.artist || track.source}</span>
+          <span class="t">{tr.title}</span>
+          <span class="a">{tr.artist || tr.source}</span>
         </figcaption>
       </figure>
 
@@ -1199,14 +1300,14 @@
             style={cinema && lyricsStyle === "bold" ? "flow" : lyricsStyle}
             rate={np.playback.rate || 1}
             playing={live}
-            light={Boolean(videoId && videoReady) || wantSilk || wantWater || wantCover || wantLiving || wantAurora}
+            light={bare || Boolean(videoId && videoReady) || wantSilk || wantWater || wantCover || wantLiving || wantAurora || wantLightWall}
             emoji={shows("stageEmoji")}
           />
         {:else}
-          {#key track.title}
+          {#key tr.title}
             <div class="lines" in:fly={rise}>
-              <p class="line title">{track.title}</p>
-              <p class="after">{track.album || track.artist}</p>
+              <p class="line title">{tr.title}</p>
+              <p class="after">{tr.album || tr.artist}</p>
             </div>
           {/key}
         {/if}
@@ -1281,6 +1382,7 @@
         onstore={() => { panelOpen = false; invoke("open_settings_tab", { tab: "store" }); }}
         onedit={() => { panelOpen = false; editing = true; }}
         onreset={resetLayout}
+        onroll={roll}
         lyricsView={cinema}
         onoff={() => save({ stageEnabled: false })}
       />{/if}
@@ -1296,34 +1398,12 @@
   {/if}
 
   {#if main && editing && asWallpaper && arranging}
-    <!-- The wallpaper's own styles, next to moving its lyrics and clock. -->
-    <div class="lookbar glass" role="group" aria-label="Wallpaper style" use:movable={{ name: `look${each ? "@" + screenId : ""}`, handle: ".lb-head" }}>
+    <!-- The wallpaper's own looks, next to moving its lyrics and clock. -->
+    <div class="lookbar glass" role="group" aria-label="Wallpaper look" use:movable={{ name: `look${each ? "@" + screenId : ""}`, handle: ".lb-head" }}>
       <p class="lb-head" title="Drag to move. Double-click to put it back.">Wallpaper look</p>
-      {#each LOOK_GROUPS as g (g.key)}
-        <div class="look" role="radiogroup" aria-label={g.name}>
-          <h3>{g.name}</h3>
-          <div class="chips">
-            {#each g.list as c (c.id)}
-              <button role="radio" aria-checked={styles?.[g.key] === c.id} class:on={styles?.[g.key] === c.id} onclick={() => setWallLook(g.key, c.id)}>{c.name}</button>
-            {/each}
-          </div>
-        </div>
-      {/each}
-      <div class="look">
-        <h3>Show</h3>
-        <div class="toggles">
-          {#each LOOK_TOGGLES.filter((o) => (o.key !== "stageEmoji" || shows("stageLyrics")) && (o.key !== "stageBeat" || BEAT_WALLS.includes(styles?.stageWallpaper ?? ""))) as o (o.key)}
-            <button role="switch" aria-checked={shows(o.key)} class:on={shows(o.key)} onclick={() => setWallLook(o.key, !shows(o.key))}>
-              <span>{o.name}</span><i aria-hidden="true"></i>
-            </button>
-          {/each}
-        </div>
-      </div>
-      <p class="note">{each ? "Only this screen uses these. Settings → Desktop scene → Your screens has the rest." : wallLook ? "Only the wallpaper uses these. The app's scene keeps its own." : "These follow the app's scene for now. What you change here is the wallpaper's own."}</p>
-      <div class="lb-actions">
-        {#if wallLook && !each}<button class="match" onclick={useAppStyles}>Use the app's settings</button>{/if}
-        <button class="match" onclick={resetWallpaper} title={each ? "Put the lyrics and clock back where they started" : "Put the lyrics and clock back, and follow the app's look again"}>Back to default</button>
-      </div>
+      {#if settings && styles}
+        <WallpaperPanel look={styles as unknown as ScreenLook} looks={looksIn(settings, true)} {each} {screenId} beats={BEAT_WALLS} save={saveHere} onscreen={wallOn} onroll={roll} oncopy={copyFromWindow} />
+      {/if}
     </div>
   {/if}
 
@@ -1359,8 +1439,8 @@
           >{z.label}</button>
         {/each}
       </div>
-      <button class="icon on" aria-label="Close lyrics view" aria-pressed="true" onclick={toggleCinema}>
-        <svg viewBox="0 0 24 24"><path d={MIC} /></svg>
+      <button class="icon on lyr-ic" aria-label="Close lyrics view" aria-pressed="true" onclick={toggleCinema}>
+        <svg viewBox="0 0 24 24"><path class="o" d="M5 7h9M5 17h7" /><path class="m" d="M5 12h14" /></svg>
       </button>
       <button class="icon" aria-label={full ? "Exit full screen" : "Full screen"} onclick={toggleFull}>
         <svg viewBox="0 0 24 24"><path d={full ? "M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5" : "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"} /></svg>
@@ -1382,13 +1462,30 @@
   {/if}
 
   {#if main}
-  <footer class="dock glass dock-{dockStyle}" class:hidden={cinema} class:tucked={!(styles?.stageDock ?? true) && !editing} style:translate={moveOf("dock")} style:scale={scaleOf("dock")} style:width={widthOf("dock")} style:height={heightOf("dock")} class:wset={!!cur().dock?.w} class:hset={!!cur().dock?.h} class:sel={editing && selected === "dock"}>
+  <footer class="dock glass dock-{dockStyle}" class:open={orbOpen} onpointerenter={orbEnter} onpointerleave={orbLeave} class:keep={searchOpen || panelOpen} class:hidden={cinema} class:tucked={!(styles?.stageDock ?? true) && !editing} style:translate={moveOf("dock")} style:scale={scaleOf("dock")} style:width={dockStyle === "orb" ? undefined : widthOf("dock")} style:height={dockStyle === "orb" ? undefined : heightOf("dock")} style:--orb={dockStyle === "orb" && cur().dock?.h ? `calc(${cur().dock?.h}vh - 16px)` : undefined} style:--dh={heightOf("dock")} class:wset={dockStyle !== "orb" && !!cur().dock?.w} class:hset={dockStyle !== "orb" && !!cur().dock?.h} class:sel={editing && selected === "dock"}>
     {@render grip("dock")}
     {#if track}
       <div class="seg seg-np">
       <div class="np">
-        {#if track.artUrl}<img src={track.artUrl} alt="" />{:else}<span class="ph"></span>{/if}
+        {#if dockStyle === "orb"}
+          <span class="orbart">
+            {#if track.artUrl}<img src={track.artUrl} alt="" />{:else}<span class="ph"></span>{/if}
+            <svg viewBox="0 0 100 100" aria-hidden="true">
+              <defs>
+                <linearGradient id="ob-ink" x1="0" y1="0" x2="1" y2="1">
+                  <stop offset="0" style="stop-color: color-mix(in oklab, var(--c1) 80%, white)" />
+                  <stop offset="1" style="stop-color: color-mix(in oklab, var(--c2) 80%, white)" />
+                </linearGradient>
+              </defs>
+              <circle class="trk" cx="50" cy="50" r="46" fill="none" />
+              <circle class="arc" cx="50" cy="50" r="46" fill="none" pathLength="100" stroke-linecap="round" style:stroke-dasharray={`${progress * 100} 100`} />
+            </svg>
+          </span>
+        {:else if track.artUrl}<img src={track.artUrl} alt="" />{:else}<span class="ph"></span>{/if}
         <span class="txt"><span class="t">{track.title}</span><span class="a">{track.artist || track.source}</span></span>
+        {#if dockStyle === "ticker"}
+          <span class="win" aria-hidden="true"><span class="run"><b>{track.title} <span>{track.artist || track.source}</span></b><b>{track.title} <span>{track.artist || track.source}</span></b></span></span>
+        {/if}
       </div>
       </div>
       <div class="seg seg-play">
@@ -1397,6 +1494,12 @@
         <span class="time">{formatTime(position)}</span>
         <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
         <div class="bar" class:drag={scrubbing !== null} onpointerdown={startScrub} onpointermove={moveScrub} onpointerup={endScrub} onpointercancel={endScrub}>
+          {#if dockStyle === "wave"}
+            <span class="wv" style:--p={`${progress * 100}%`} aria-hidden="true">
+              <span class="bars">{#each waveBars as h}<i style:height={`${h}%`}></i>{/each}</span>
+              <span class="bars on">{#each waveBars as h}<i style:height={`${h}%`}></i>{/each}</span>
+            </span>
+          {/if}
           <div class="fill" style:width={`${progress * 100}%`}></div>
         </div>
         <span class="time">{formatTime(duration)}</span>
@@ -1417,8 +1520,8 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5 20 20" /></svg>
       <span>Find something to play</span>
     </button>
-    <button class="icon" class:on={cinema} aria-label="Lyrics view" aria-pressed={cinema} title="Lyrics view (L)" onclick={toggleCinema}>
-      <svg viewBox="0 0 24 24"><path d={MIC} /></svg>
+    <button class="icon lyr-ic" class:on={cinema} aria-label="Lyrics view" aria-pressed={cinema} title="Lyrics view (L)" onclick={toggleCinema}>
+      <svg viewBox="0 0 24 24"><path class="o" d="M5 7h9M5 17h7" /><path class="m" d="M5 12h14" /></svg>
     </button>
     <button class="icon" aria-label="Full screen" title="Full screen (F11)" onclick={toggleFull}>
       <svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" /></svg>
@@ -1461,6 +1564,20 @@
     grid-template-rows: auto minmax(0, 1fr) auto;
     padding: 4vh 4vw 3.2vh;
     gap: 2vh;
+  }
+
+  /* None: the user's own wallpaper shows through. Out in front to be arranged
+     (or full screen), other apps would: a plain dark instead. */
+  .scene.bare {
+    background: transparent;
+    transition: none;
+  }
+  /* (Spark's dark patch under the line would be a smudge on it.) */
+  .scene.bare :global(.spark.light) {
+    --shade: 0.16;
+  }
+  .scene.bare.out {
+    background: rgba(10, 10, 14, 0.94);
   }
 
   /* ── Wall ─────────────────────────────────────────── */
@@ -2022,6 +2139,19 @@
     cursor: pointer;
     transition: background 160ms ease, transform 160ms ease;
   }
+  /* Lyrics view button: the middle line stands out when the view is on. */
+  .lyr-ic svg .o {
+    transition: opacity 0.3s ease;
+  }
+  .lyr-ic svg .m {
+    transition: stroke-width 0.3s ease;
+  }
+  .lyr-ic.on svg .o {
+    opacity: 0.45;
+  }
+  .lyr-ic.on svg .m {
+    stroke-width: 2.6;
+  }
   button.icon:hover {
     background: rgba(255, 255, 255, 0.1);
   }
@@ -2372,8 +2502,8 @@
     top: 50%;
     right: 2.2vw;
     translate: var(--dx, 0px) calc(-50% + var(--dy, 0px));
-    width: min(300px, calc(100vw - 32px));
-    max-height: 78vh;
+    width: min(364px, calc(100vw - 32px));
+    max-height: 86vh;
     overflow-y: auto;
     display: grid;
     gap: 16px;
@@ -2421,99 +2551,6 @@
   :global(.dragging) .lb-head,
   .panel:global(.dragging) :global(.title) {
     cursor: grabbing;
-  }
-  .lb-actions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .lookbar h3 {
-    margin: 0 0 8px;
-    font-size: 13px;
-    font-weight: 600;
-    opacity: 0.75;
-  }
-  .lookbar .chips {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
-  .lookbar .chips button,
-  .lookbar .match {
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: transparent;
-    border-radius: 999px;
-    padding: 5px 11px;
-    font-size: 12.5px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .lookbar .chips button.on {
-    background: linear-gradient(135deg, var(--c1), var(--c2));
-    border-color: transparent;
-  }
-  .lookbar .match {
-    justify-self: start;
-  }
-  /* On/off switches for what the wallpaper shows. */
-  .lookbar .toggles {
-    display: grid;
-    gap: 2px;
-  }
-  .lookbar .toggles button {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    border: 0;
-    background: transparent;
-    padding: 6px 2px;
-    font-size: 13px;
-    text-align: left;
-    cursor: pointer;
-  }
-  .lookbar .toggles i {
-    position: relative;
-    flex: none;
-    width: 32px;
-    height: 18px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, 0.16);
-    transition: background 0.18s;
-  }
-  .lookbar .toggles i::after {
-    content: "";
-    position: absolute;
-    top: 2px;
-    left: 2px;
-    width: 14px;
-    height: 14px;
-    border-radius: 50%;
-    background: #fff;
-    transition: translate 0.18s;
-  }
-  .lookbar .toggles button.on i {
-    background: linear-gradient(135deg, var(--c1), var(--c2));
-  }
-  .lookbar .toggles button.on i::after {
-    translate: 14px 0;
-  }
-  .lookbar .toggles button:focus-visible {
-    outline: 2px solid #fff;
-    outline-offset: 2px;
-    border-radius: 6px;
-  }
-  @media (prefers-reduced-motion: reduce) {
-    .lookbar .toggles i,
-    .lookbar .toggles i::after {
-      transition: none;
-    }
-  }
-  .lookbar .note {
-    margin: 0;
-    font-size: 12.5px;
-    line-height: 17px;
-    color: rgba(255, 255, 255, 0.55);
   }
   .editbar .done {
     border: 0;
@@ -2947,6 +2984,236 @@
     margin-left: auto;
     background: none;
     border-color: transparent;
+  }
+
+  /* Orb: just the cover in a progress ring; it opens into the controls when pointed at. */
+  .dock-orb {
+    width: auto;
+    max-width: 100%;
+    padding: 8px;
+    gap: 0;
+    border-radius: 999px;
+    position: relative;
+  }
+  .dock-orb .np {
+    width: auto;
+    gap: 0;
+  }
+  /* A wider hover range: an invisible margin around the orb counts as pointing at it. */
+  .dock-orb::before {
+    content: "";
+    position: absolute;
+    inset: -28px;
+    border-radius: 999px;
+    /* Behind the buttons: without this it sat on top of them and took their clicks. */
+    z-index: -1;
+  }
+  .orbart {
+    position: relative;
+    width: var(--orb, 60px);
+    height: var(--orb, 60px);
+    flex: none;
+    display: grid;
+    place-items: center;
+  }
+  .dock-orb .orbart img,
+  .dock-orb .orbart .ph {
+    width: 73%;
+    height: 73%;
+    border-radius: 50%;
+  }
+  .orbart svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    rotate: -90deg;
+    overflow: visible;
+  }
+  .orbart .trk {
+    stroke: rgba(255, 255, 255, 0.16);
+    stroke-width: 3.2;
+  }
+  .orbart .arc {
+    stroke: url(#ob-ink);
+    stroke-width: 3.6;
+    transition: stroke-dasharray 0.6s linear;
+  }
+  .dock-orb .np .txt,
+  .dock-orb .seg-play,
+  .dock-orb .seg-tools {
+    display: flex;
+    max-width: 0;
+    margin-left: 0;
+    opacity: 0;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width 0.45s cubic-bezier(0.3, 0.8, 0.2, 1), margin 0.45s cubic-bezier(0.3, 0.8, 0.2, 1), opacity 0.25s ease;
+    pointer-events: none;
+  }
+  .dock-orb .np .txt {
+    display: grid;
+  }
+  .dock-orb:is(.open, :focus-within, .keep) .np .txt {
+    max-width: 240px;
+    margin-left: 12px;
+    opacity: 1;
+    pointer-events: auto;
+    transition-delay: 0s, 0s, 0.15s;
+  }
+  .dock-orb:is(.open, :focus-within, .keep) .seg-play {
+    max-width: 560px;
+    margin-left: 14px;
+    opacity: 1;
+    pointer-events: auto;
+    transition-delay: 0s, 0s, 0.15s;
+  }
+  .dock-orb:is(.open, :focus-within, .keep) .seg-tools {
+    max-width: 420px;
+    margin-left: 10px;
+    opacity: 1;
+    pointer-events: auto;
+    transition-delay: 0s, 0s, 0.15s;
+  }
+  /* Ticker: a slim strip, the title scrolling, the progress along its top edge. */
+  .dock-ticker {
+    position: relative;
+    gap: 14px;
+    padding: 8px 14px 8px 8px;
+    border-radius: 16px;
+  }
+  .dock-ticker .np {
+    flex: 1;
+    width: auto;
+    max-width: 460px;
+  }
+  /* Resized: the strip fills the width, the cover and title grow with the height. */
+  .dock-ticker.wset .np {
+    max-width: none;
+  }
+  .dock-ticker.hset .np img,
+  .dock-ticker.hset .np .ph {
+    width: calc(var(--dh) - 16px);
+    height: calc(var(--dh) - 16px);
+    border-radius: calc(var(--dh) * 0.2);
+  }
+  .dock-ticker.hset .run {
+    font-size: max(12px, calc(var(--dh) * 0.28));
+  }
+  .dock-ticker .np .txt {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dock-ticker .win {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    mask-image: linear-gradient(90deg, transparent, #000 6%, #000 92%, transparent);
+  }
+  .dock-ticker .run {
+    display: inline-flex;
+    white-space: nowrap;
+    font-size: 14.5px;
+    font-weight: 650;
+    animation: dock-run 16s linear infinite;
+  }
+  .dock-ticker .run b {
+    padding-right: 44px;
+    font-weight: 650;
+  }
+  .dock-ticker .run b span {
+    color: rgba(255, 255, 255, 0.55);
+    font-weight: 500;
+  }
+  @keyframes dock-run {
+    to {
+      transform: translateX(-50%);
+    }
+  }
+  .dock-ticker .progress {
+    position: absolute;
+    left: 10px;
+    right: 10px;
+    top: 0;
+    min-width: 0;
+    gap: 0;
+  }
+  .dock-ticker .progress .time {
+    display: none;
+  }
+  /* The line sits 7px down so its knob (12px) is whole, not cut by the top edge. */
+  .dock-ticker .bar {
+    height: 16px;
+    align-items: flex-start;
+  }
+  .dock-ticker .bar::before {
+    inset: 7px 0 auto;
+    height: 3px;
+    border-radius: 2px;
+  }
+  .dock-ticker .fill {
+    margin-top: 7px;
+    height: 3px;
+    border-radius: 2px;
+  }
+  .dock-ticker .search {
+    margin-left: auto;
+  }
+  /* Wave: the progress bar is a waveform; played bars light up. */
+  .dock-wave .bar {
+    height: 40px;
+  }
+  .dock-wave .bar::before,
+  .dock-wave .fill {
+    display: none;
+  }
+  .wv {
+    position: relative;
+    display: block;
+    width: 100%;
+    height: 34px;
+  }
+  .wv .bars {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    gap: 2px;
+  }
+  .wv .bars i {
+    flex: 1;
+    min-width: 0;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.22);
+  }
+  .wv .bars.on i {
+    background: linear-gradient(180deg, color-mix(in oklab, var(--c1) 80%, white), var(--c2));
+  }
+  .wv .bars.on {
+    clip-path: inset(0 calc(100% - var(--p)) 0 0);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .dock-ticker .run {
+      animation: none;
+    }
+  }
+  /* The newer album looks take a little more room under them. */
+  .card.art-cassette figcaption,
+  .card.art-stack figcaption {
+    margin-top: 30px;
+  }
+  .card.art-cd figcaption {
+    margin-top: 26px;
+  }
+  .card.art-polaroid figcaption {
+    margin-top: 46px;
+  }
+  .card.wset.hset :global(.alook) {
+    width: max(40px, min(100cqi, calc(100cqh - 4.6em)));
+    flex: none;
   }
 
   /* Clock looks */

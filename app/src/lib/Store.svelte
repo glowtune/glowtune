@@ -37,10 +37,10 @@
   };
 
   // Names as the rest of Glowtune shows them.
-  const WALLS: Record<string, string> = { art: "Album art", cover: "Cover", video: "Music video", silk: "Silk", water: "Water", frost: "Frost", mosaic: "Mosaic", halftone: "Halftone", dots: "Dots", living: "Living cover", aurora: "Aurora", ascii: "ASCII cover" };
-  const LIGHTS: Record<string, string> = { ambient: "Ambient", still: "Still", pulse: "Corner pulse", orbit: "Travelling swell", distortion: "Distortion", "lava-lamp": "Lava lamp", comet: "Comets", aurora: "Aurora", bars: "Equalizer", neon: "Neon", tide: "Tide" };
-  const PARTICLES: Record<string, string> = { dots: "dots", stars: "stars", dust: "dust", embers: "embers", snow: "snow", fireflies: "fireflies", bubbles: "bubbles" };
-  const LYRICS: Record<string, string> = { bold: "Bold", flow: "Flow", karaoke: "Karaoke", outline: "Outline", sticker: "Sticker", stars: "Stars", depth: "Depth", rain: "Rain", orbit: "Orbit", shards: "Shards", code: "Code", melt: "Melt", tags: "Tags", garden: "Garden", stack: "Stack", lens: "Lens", focus: "Focus", poster: "Poster", messages: "Messages", spark: "Spark" };
+  const WALLS: Record<string, string> = { none: "Your own wallpaper", art: "Album art", cover: "Cover", video: "Music video", silk: "Silk", water: "Water", frost: "Frost", mosaic: "Mosaic", halftone: "Halftone", dots: "Dots", living: "Living cover", aurora: "Aurora", ascii: "ASCII cover", caustics: "Caustics" };
+  const LIGHTS: Record<string, string> = { ambient: "Ambient", still: "Still", pulse: "Corner pulse", orbit: "Travelling swell", distortion: "Distortion", "lava-lamp": "Lava lamp", comet: "Comets", aurora: "Aurora", bars: "Equalizer", neon: "Neon", tide: "Tide", infinity: "Infinity", bands: "Bands", flames: "Flames", roses: "Roses", christmas: "Christmas", halloween: "Halloween" };
+  const PARTICLES: Record<string, string> = { dots: "dots", stars: "stars", dust: "dust", embers: "embers", snow: "snow", fireflies: "fireflies", bubbles: "bubbles", rain: "rain", petals: "petals" };
+  const LYRICS: Record<string, string> = { bold: "Bold", flow: "Flow", karaoke: "Karaoke", outline: "Outline", sticker: "Sticker", stars: "Stars", depth: "Depth", rain: "Rain", orbit: "Orbit", shards: "Shards", code: "Code", melt: "Melt", tags: "Tags", garden: "Garden", stack: "Stack", lens: "Lens", focus: "Focus", poster: "Poster", messages: "Messages", spark: "Spark", graph: "Graph", chrome: "Chrome", editor: "Editor", spiral: "Spiral" };
   const ART: Record<string, string> = { tilt: "Tilt", print: "Print", vinyl: "Vinyl", glow: "Glow" };
   const DOCKS: Record<string, string> = { bar: "Bar", pill: "Pill", islands: "Islands", line: "Line" };
 
@@ -193,7 +193,7 @@
     aria-hidden="true"
   >
     <span class="wash"></span>
-    {#if wall === "cover" || wall === "living" || wall === "aurora" || wall === "ascii" || wall === "frost" || wall === "water" || wall === "halftone" || wall === "mosaic"}<span class="cover"></span>{/if}
+    {#if wall === "cover" || wall === "living" || wall === "aurora" || wall === "ascii" || wall === "caustics" || wall === "frost" || wall === "water" || wall === "halftone" || wall === "mosaic"}<span class="cover"></span>{/if}
     <span class="edge"></span>
     {#if particles !== "off"}<span class="particles p-{particles}">{#each Array(12) as _}<i></i>{/each}</span>{/if}
     {#if !t && look?.stageClock !== false}
@@ -343,6 +343,15 @@
   .fx-bars .edge { border: 0; box-shadow: none; background: repeating-linear-gradient(90deg, var(--a) 0 3px, transparent 3px 6px) bottom / 100% 12% no-repeat, repeating-linear-gradient(90deg, var(--b) 0 3px, transparent 3px 6px) top / 100% 7% no-repeat; }
   .fx-comet .edge { border-color: transparent; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--a) 30%, transparent); background: conic-gradient(from 40deg, transparent 0 62%, var(--a) 80%, transparent 82% 100%); mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) padding-box; mask-composite: exclude; }
   .fx-aurora .edge { border-top-width: calc(var(--edge) * 2.4); border-color: color-mix(in srgb, var(--a) 55%, transparent) transparent transparent; box-shadow: inset 0 14px 22px -6px var(--a), inset 0 26px 30px -14px var(--b); }
+  .fx-infinity .edge { box-shadow: inset 0 0 0 1px var(--a), inset 0 0 0 3px transparent, inset 0 0 0 4px var(--b), inset 0 0 0 7px transparent, inset 0 0 0 8px var(--a); }
+  .fx-bands .edge { border-color: transparent; box-shadow: inset 0 0 0 2px var(--a), inset 0 0 0 4px transparent, inset 0 0 0 6px var(--b), inset 0 0 0 8px transparent, inset 0 0 0 10px var(--a); }
+  .fx-flames .edge { border-color: transparent; box-shadow: inset 0 0 14px 2px var(--a), inset 0 0 6px 1px #ff8a3d; }
+  .fx-roses .edge { border-color: transparent; box-shadow: inset 0 0 0 1.5px #9aa0ab, inset 0 0 12px 1px var(--a); }
+  .fx-roses .edge::before { content: ""; position: absolute; inset: -4px; background: radial-gradient(circle, #1b1c20 12%, #eef1f6 18% 24%, #6b717c 30% 38%, transparent 42%) 0 0 / 12px 12px round; mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box; mask-composite: exclude; padding: 12px; }
+  .fx-christmas .edge { border-color: transparent; box-shadow: inset 0 0 0 3px #1f5a35, inset 0 0 12px 2px #ffb23e; }
+  .fx-christmas .edge::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, #ffe2a0 14%, transparent 18%) 0 0 / 9px 9px round, radial-gradient(circle, #d8242c 22%, transparent 26%) 4px 4px / 27px 27px round; mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box; mask-composite: exclude; padding: 5px; }
+  .fx-halloween .edge { border-color: transparent; box-shadow: inset 0 0 0 2px #4d433d, inset 8px 0 12px -4px #7d2bff, inset 0 6px 12px -2px #ff7a14, inset -8px 0 12px -4px #ff7a14; }
+  .fx-halloween .edge::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, #ffd23d 12%, #ff7a14 18% 34%, transparent 38%) 0 0 / 22px 22px round; mask: linear-gradient(#000 0 0) border-box, linear-gradient(#000 0 0) content-box; mask-composite: exclude; padding: 0 9px; }
   .fx-tide .edge { border-color: transparent; box-shadow: inset 10px 0 18px -6px var(--a), inset -10px 0 18px -6px var(--b), inset 0 -16px 18px -10px var(--a); }
   .particles { position: absolute; inset: 0; pointer-events: none; }
   .particles i { position: absolute; width: 2.5%; aspect-ratio: 1; border-radius: 50%; background: var(--a); opacity: .85; }
@@ -352,6 +361,7 @@
   .particles i:nth-child(10) { left: 74%; top: 90%; } .particles i:nth-child(11) { left: 22%; top: 90%; } .particles i:nth-child(12) { left: 56%; top: 4%; }
   .p-snow i { background: #fff; width: 3%; } .p-stars i { background: #fff; width: 1.8%; box-shadow: 0 0 4px #fff; }
   .p-embers i { background: #ffb065; box-shadow: 0 0 5px #ff7a2e; } .p-fireflies i { background: #f6ff9c; box-shadow: 0 0 7px 1px #e4ff6a; }
+  .p-rain i { background: #bfe0ff; width: .6%; aspect-ratio: 1 / 7; border-radius: 2px; } .p-petals i { background: #ffb3cc; width: 2.4%; border-radius: 60% 40% 60% 40%; }
   .p-bubbles i { background: transparent; border: 1px solid #ffffffa0; width: 4.5%; } .p-dust i { background: #fff3d6; opacity: .45; width: 1.5%; }
   .art.a-vinyl { border-radius: 50%; background: radial-gradient(circle, #111 0 9%, transparent 10%), repeating-radial-gradient(circle, #0003 0 1px, transparent 1px 3px), linear-gradient(135deg, var(--a), var(--b)); }
   .art.a-print { outline: 2px solid #f4efe4; outline-offset: -1px; }

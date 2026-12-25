@@ -65,22 +65,24 @@
     f.fillStyle = g;
     f.fillRect(0, 0, fit.width, fit.height);
 
-    // The soft copy: blurred at 128 px (the middle of the cover), then the
-    // inner 96 px kept so the blur's see-through rim is cut away.
+    // The soft copy: the middle of the cover blurred until it is only colour
+    // (no faces or shapes left, so the screen never shows the picture twice,
+    // one sharp and one blocky), at 128 px, then the inner 96 px kept so the
+    // blur's see-through rim is cut away.
     const big = document.createElement("canvas");
     big.width = big.height = 128;
     const b = big.getContext("2d")!;
     const side = Math.min(w, h);
     if (filters) {
-      b.filter = "blur(2.4px) saturate(1.25) brightness(0.55)";
+      b.filter = "blur(11px) saturate(1.3) brightness(0.55)";
       b.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 128, 128);
     } else {
-      // No filters: blur by way of a 32 px copy stretched back smoothly.
+      // No filters: blur by way of a tiny copy stretched back smoothly.
       const tiny = document.createElement("canvas");
-      tiny.width = tiny.height = 32;
+      tiny.width = tiny.height = 8;
       const t = tiny.getContext("2d")!;
       t.imageSmoothingQuality = "high";
-      t.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 32, 32);
+      t.drawImage(img, (w - side) / 2, (h - side) / 2, side, side, 0, 0, 8, 8);
       b.imageSmoothingQuality = "high";
       b.drawImage(tiny, 0, 0, 128, 128);
       darken(b, 128, 128, 0.55);

@@ -12,8 +12,12 @@
 | Your music-service logins | `%LOCALAPPDATA%\dev.preet.glowtune\services\<service>\` | Each service runs in its own web profile, like a separate browser, so you stay signed in |
 | Recently played | Memory only | Shown on the desktop scene; forgotten when Glowtune closes |
 | Listening history (on by default; switch off or delete it in Settings → Listening) | `%APPDATA%\dev.preet.glowtune\listening.jsonl` | Song title, artist, app and how long it played, for your own stats page. Never sent anywhere. |
+| Your to-dos, reminders and focus timer | `%APPDATA%\dev.preet.glowtune\planner.json` | So they're still there after a restart. A picture you pick for a reminder is kept in it as a small copy, which is deleted once you answer the reminder. Never sent anywhere. |
+| Where the things in the notch's Files tab are | `%APPDATA%\dev.preet.glowtune\shelf.json` | Only their paths, so the tab can show them. Files of yours are never moved or changed by us; take one off the list and it's forgotten. |
+| Pictures, links and text you drop on the notch or on Glow | `%LOCALAPPDATA%\dev.preet.glowtune\kept\` | They aren't files yet, so we save each as a small one, and also a copy of a file another program made only for the drag (a mail's attachment). Nothing is saved unless you drop it. Take one off the list, or clear the list, and it's deleted; so is the oldest once there are more than 24 things. |
 | Lyric cards you make (Ctrl+Alt+C) | `Pictures\Glowtune\` | Pictures you asked for |
 | Scene presets, each screen's own look, and the wallpaper's own layout and styles | In your settings and Glowtune's local storage | The looks you save |
+| What went wrong, if Glowtune crashes | `%LOCALAPPDATA%\dev.preet.glowtune\logs\trouble.txt` | The time, Glowtune's version and the place in our code. No song names, no files of yours. Never sent anywhere. |
 | Your last song (for Resume) | `%APPDATA%\dev.preet.glowtune\last-played.json` and its cover | The song, artist, app and where you were, so Play can pick it up again. Never sent anywhere. |
 
 **Your logins:** you sign in on the service's own page (Spotify, Apple, Google / YouTube, SoundCloud), inside Glowtune.
@@ -30,6 +34,10 @@
 - Nothing is recorded, saved to disk or sent anywhere.
 - Only the sound of Glowtune's own service windows is touched, never other apps.
 - While effects are on, Windows shows the service window's own volume as almost zero. That is expected: the sound you hear comes from Glowtune. Turning effects off puts it back.
+
+**Liquid glass (the open notch, and Settings → Themes → Window look):** to bend what's behind the glass, Glowtune looks at that part of your screen while the glass is showing.
+- It stays in your graphics card's and PC's memory for as long as it's drawn. Nothing is saved, logged or sent anywhere.
+- With the notch closed, or set to Black, and the window look on Blur, the screen isn't read at all.
 
 **Lyrics timing:** when a song starts in another app (Spotify, your browser), Glowtune listens to that app's sound for its first few seconds, to hear where the singer comes in and line the lyrics up.
 - It measures in memory and stops once it knows.
@@ -77,8 +85,9 @@ When you connect an AI coding tool (for example Claude Code) in Settings, the no
 - **Ollama and LM Studio.** While the "Add your own AI" panel is open, Glowtune asks Ollama and LM Studio on your own PC (127.0.0.1, every 5 seconds) whether they're running and which models are loaded. Nothing goes beyond your PC, and it stops when you close the panel.
 - **A server you watch.** Only if you enter a server and press Watch, Glowtune runs your own `ssh` to that server with your own key and reads new lines of one file there (`~/.glowtune/events.jsonl`). It connects to that server only, opens no port on your PC or the server, and never accepts a server it doesn't already know. Lines from the server are cut short and kept in memory only, and can never answer anything for you. Nothing is sent back unless you also paste the setup command for Claude Code or Antigravity on that server (Glowtune never runs it for you; it adds a small helper file and a few entries to that tool's settings there, after saving a backup). Then a permission request on that server can wait for your Allow or Deny on the notch, and only a random request id and one of four words go back over the same connection: allow or deny (only after your click), pass (no card could be shown) or a short "a card is coming" note. Without a click, the tool asks in its own terminal as usual. Stop ends the connection, and so does quitting Glowtune.
 
-## Files dropped on Glow
-- **Only what you drop, only when you ask.** Glowtune reads a dropped file's name and size. Nothing inside it is opened until you pick a question.
+## Things dropped on Glow
+- **Only what you drop, only when you ask.** Of a dropped file Glowtune reads the name and size, and Windows makes the small picture on its card. An AI reads nothing until you pick a question.
+- **Links.** Glowtune opens a kept link's page only when you ask an AI about it: once per question, without cookies or any sign-in. The website sees a visit from your PC's internet address, as with any browser. Only the page's text goes to the AI you chose, in a temporary file that's deleted with the answer. Addresses on your own PC or home network are never opened.
 - **Who reads it is your choice, and the box says where it goes.** Claude Code, Codex or Antigravity read it with your own sign-in, so the file goes to that company, as it would if you asked in its own window. A model on this PC (Ollama, llama.cpp or LM Studio, at 127.0.0.1) reads up to 48 KB of a text or code file, and nothing leaves your PC.
 - **Read only.** The tool is asked not to change, move or create files; Codex runs in its read-only sandbox and Claude Code may only read.
 - **Continue in…** only when you press it: Glowtune hands your question and the answer to the tool you chose by a short-lived temporary file, which the terminal it opens reads and deletes at once. The chat then belongs to that tool, with your own sign-in, like any chat you start in it.

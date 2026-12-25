@@ -103,6 +103,18 @@ pub enum GlowEffect {
     Neon,
     /// Swells rolling up the sides of the screen like a tide.
     Tide,
+    /// Frames of light receding into the distance, like an infinity mirror.
+    Infinity,
+    /// The song's colours as clean stripes parallel to the edge.
+    Bands,
+    /// Ragged tongues of light licking inward.
+    Flames,
+    /// A chrome vine with roses and thorns round the screen.
+    Roses,
+    /// A pine garland with small lights and ornaments round the screen.
+    Christmas,
+    /// Bare branches with lit pumpkins round the screen.
+    Halloween,
 }
 
 /// Appearance of optional light-synchronized particles.
@@ -126,6 +138,10 @@ pub enum ParticleStyle {
     Fireflies,
     /// Hollow rings floating up.
     Bubbles,
+    /// Fast thin streaks falling down the screen.
+    Rain,
+    /// Soft petals drifting down and turning.
+    Petals,
 }
 
 /// Shape of screen-edge glow corners.

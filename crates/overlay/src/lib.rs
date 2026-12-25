@@ -18,6 +18,8 @@
 //! slot in later.
 
 #[cfg(windows)]
+mod covered;
+#[cfg(windows)]
 mod win;
 
 /// Which monitors get the glow.
@@ -57,6 +59,18 @@ pub enum GlowEffect {
     Neon,
     /// Swells rolling up the sides of the screen like a tide.
     Tide,
+    /// Frames of light receding into the distance, like an infinity mirror.
+    Infinity,
+    /// The song's colours as clean stripes parallel to the edge.
+    Bands,
+    /// Ragged tongues of light licking inward.
+    Flames,
+    /// A thorny vine of polished metal with roses, over a soft glow.
+    Roses,
+    /// A pine garland with small lights and ornaments, in its own colours.
+    Christmas,
+    /// Bare branches with lit pumpkins, in their own colours.
+    Halloween,
 }
 
 /// Appearance of light-synchronized particles. Discriminants match the GPU shader.
@@ -80,6 +94,10 @@ pub enum ParticleStyle {
     Fireflies,
     /// Hollow rings floating up.
     Bubbles,
+    /// Fast thin streaks falling down the screen.
+    Rain,
+    /// Soft petals drifting down and turning.
+    Petals,
 }
 
 /// Glow look & behavior. Mirrors the `[glow]` section of a theme (PLAN.md section 7).
@@ -144,6 +162,49 @@ impl Default for OverlayConfig {
             hide_on_fullscreen: true,
         }
     }
+}
+
+/// What the notch's light answers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LightTone {
+    /// An AI agent started working (blue, fades by itself).
+    Work,
+    /// It needs you (amber, stays until answered).
+    Ask,
+    /// It's done (green, brief).
+    Done,
+    /// A reminder's time is up: in the color picked for it (stays like `Ask`).
+    Bell([u8; 3]),
+}
+
+/// One light: see [`Overlay::light`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LightCue {
+    pub tone: LightTone,
+    /// It just happened: the line spreads out from the notch (else it's
+    /// simply there, e.g. the notch came back while an agent still waits).
+    pub fresh: bool,
+    /// ...and a wave runs over the screen.
+    pub wave: bool,
+}
+
+/// Where the notch is, for its light.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LightShape {
+    /// The part of the screen the light lives on (physical px): x, y, w, h.
+    pub area: (i32, i32, u32, u32),
+    /// That monitor's own top-left corner (physical px).
+    pub monitor: (i32, i32),
+    /// The notch in `area`, in page px: x, y, w, h.
+    pub rect: [f32; 4],
+    /// Its bottom corners, page px.
+    pub radius: f32,
+    /// Floating (a whole pill) instead of joined to the top edge.
+    pub island: bool,
+    /// Physical px per page px.
+    pub scale: f32,
+    /// The notch's window: the light stays right under it.
+    pub above: isize,
 }
 
 /// A connected monitor.
@@ -240,6 +301,32 @@ impl Overlay {
         let _ = config;
     }
 
+    /// Where the notch is now. Cheap to call on every frame of its motion.
+    pub fn set_light_shape(&self, shape: LightShape) {
+        #[cfg(windows)]
+        self.inner.send(win::Cmd::LightShape(shape));
+        #[cfg(not(windows))]
+        let _ = shape;
+    }
+
+    /// Lights the screen's top edge from the notch; `None` fades it out.
+    /// Works whether or not the glow is on or anything plays.
+    pub fn light(&self, cue: Option<LightCue>) {
+        #[cfg(windows)]
+        self.inner.send(win::Cmd::Light(cue));
+        #[cfg(not(windows))]
+        let _ = cue;
+    }
+
+    /// The volume just changed (0..1): the notch's light fills up to it for a
+    /// moment, in these colours. An agent's light waits underneath.
+    pub fn volume_light(&self, level: f32, colors: [[u8; 3]; 2]) {
+        #[cfg(windows)]
+        self.inner.send(win::Cmd::VolumeLight(level, colors));
+        #[cfg(not(windows))]
+        let _ = (level, colors);
+    }
+
     /// Monitors as last seen by the overlay (for the settings UI).
     pub fn monitors(&self) -> Vec<MonitorInfo> {
         #[cfg(windows)]
@@ -253,16 +340,25 @@ impl Overlay {
     }
 }
 
-/// A window of the app's own that must stay above the glow (the taskbar
-/// player, which keeps itself on top of the taskbar): the glow re-raises
-/// itself to just below it, instead of to the very top. Both re-raising to
-/// the top made them swap places every second, and the glow flickered over
-/// the player. `None` = the very top again.
-pub fn keep_below(hwnd: Option<isize>) {
+/// The app's own windows that stay above the glow.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(usize)]
+pub enum Front {
+    /// The taskbar player, which keeps itself on top of the taskbar.
+    Taskbar,
+    /// The notch.
+    Notch,
+}
+
+/// A window of the app's own that must stay above the glow: where they meet,
+/// the glow re-raises itself to just below it, instead of to the very top.
+/// (Both re-raising to the top made them swap places every second, and the
+/// glow flickered over the player.) `None` = it's gone.
+pub fn keep_below(front: Front, hwnd: Option<isize>) {
     #[cfg(windows)]
-    win::KEEP_BELOW.store(hwnd.unwrap_or(0), std::sync::atomic::Ordering::Relaxed);
+    win::stack::set(front, hwnd);
     #[cfg(not(windows))]
-    let _ = hwnd;
+    let _ = (front, hwnd);
 }
 
 /// True while the glow is on screen somewhere: playing, switched on, and not
@@ -274,6 +370,24 @@ pub fn lit() -> bool {
     }
     #[cfg(not(windows))]
     {
+        false
+    }
+}
+
+/// True while a full-screen game or video covers the screen with this top-left
+/// corner (physical pixels), so whatever sits on that screen can sleep.
+///
+/// Steadier than [`fullscreen_screen`]: it stays true while the focus is on
+/// another screen, and for a moment after the full-screen window goes, because a
+/// game that starts opens and closes a few windows. Cheap; call from any thread.
+pub fn screen_covered(screen: (i32, i32)) -> bool {
+    #[cfg(windows)]
+    {
+        covered::look(screen)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = screen;
         false
     }
 }

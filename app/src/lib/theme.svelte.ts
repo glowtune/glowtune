@@ -9,6 +9,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 
 export type ColorMode = "adaptive" | "static" | "gradient";
 export type LyricsStyle = "rise" | "karaoke" | "static";
@@ -26,11 +27,11 @@ export type Theme = {
     intensity: number;
     beat_reactivity: number;
     drift_speed: number;
-    effect: "ambient" | "still" | "pulse" | "orbit" | "distortion" | "lava-lamp" | "comet" | "aurora" | "bars" | "neon" | "tide";
+    effect: "ambient" | "still" | "pulse" | "orbit" | "distortion" | "lava-lamp" | "comet" | "aurora" | "bars" | "neon" | "tide" | "infinity" | "bands" | "flames" | "roses" | "christmas" | "halloween";
     effect_speed: number;
     effect_strength: number;
     reverse_motion: boolean;
-    particles: "off" | "dots" | "stars" | "dust" | "embers" | "snow" | "fireflies" | "bubbles";
+    particles: "off" | "dots" | "stars" | "dust" | "embers" | "snow" | "fireflies" | "bubbles" | "rain" | "petals";
     particle_density: number;
     particle_size: number;
     particle_speed: number;
@@ -65,8 +66,33 @@ function withAlpha(hex: string, alpha: number): string {
   return `rgba(${r}, ${g}, ${b}, ${(a * alpha).toFixed(3)})`;
 }
 
+/** What the app's windows are made of (Settings → Themes → Window look). */
+export type WindowLook = { liquid: boolean; see: number; album: boolean; failed: boolean };
+
+/** The windows with a glass pane; the others (notch, lyrics, scene) never change. */
+const PANES = ["player", "settings", "update", "whatsnew", "support"];
+
 class ThemeState {
   theme = $state<Theme | null>(null);
+  look = $state<WindowLook>({ liquid: false, see: 0.55, album: false, failed: false });
+
+  applyLook(l: WindowLook) {
+    this.look = l;
+    const root = document.documentElement;
+    root.classList.toggle("liquid", l.liquid);
+    root.classList.toggle("album", l.liquid && l.album);
+    root.style.setProperty("--see", String(l.see));
+  }
+
+  private async startLook() {
+    try {
+      if (!PANES.includes(getCurrentWindow().label)) return;
+      await listen<WindowLook>("window-look", (e) => this.applyLook(e.payload));
+      this.applyLook(await invoke<WindowLook>("window_look"));
+    } catch {
+      // No backend: the plain look.
+    }
+  }
 
   /** Colors windows should use: the theme's own when not adaptive. */
   fixedPalette(): string[] | null {
@@ -79,6 +105,7 @@ class ThemeState {
     this.theme = t;
     const root = document.documentElement.style;
     root.setProperty("--tint", withAlpha(t.colors.background, t.glass.opacity));
+    root.setProperty("--glass", withAlpha(t.colors.background, 1));
     root.setProperty("--ink", t.colors.text);
     root.setProperty("--ink-soft", withAlpha(t.colors.text, 0.62));
     root.setProperty("--ink-faint", withAlpha(t.colors.text, 0.38));
@@ -91,6 +118,7 @@ class ThemeState {
   }
 
   async start() {
+    this.startLook();
     await listen<Theme>("theme", (e) => this.apply(e.payload));
     try {
       this.apply(await invoke<Theme>("get_shown_theme"));

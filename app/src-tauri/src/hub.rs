@@ -196,7 +196,11 @@ pub fn start(
     fixed_palette: Option<Vec<[u8; 3]>>,
     lyrics: Arc<LyricsService>,
 ) -> Result<Arc<Shared>, String> {
-    let (watcher, events) = MediaWatcher::start().map_err(|e| format!("media watcher: {e}"))?;
+    let (watcher, events) = MediaWatcher::start_apart(crate::MEDIA_ARG, |code| {
+        let code = code.map_or("no code".into(), |c| format!("{c:#010x}"));
+        crate::trouble::note(&format!("song listener ended ({code}); starting it again"));
+    })
+    .map_err(|e| format!("media watcher: {e}"))?;
     // Kicks go to the desktop scene's windows only (its wallpapers pulse).
     let kick_app = app.clone();
     let on_kick: crate::glow::OnKick = Box::new(move |strength| {
@@ -464,6 +468,10 @@ impl Hub {
                 // in a browser, say) was "now playing" for a while: the service
                 // never changed songs, so the blend's delay must stay.
                 let returning = web && !was_web && self.web_song.as_ref() == Some(&song);
+                // A new song: the sections on Shuffle pick their next look.
+                if !returning {
+                    crate::shuffle::roll(&self.app, None, None);
+                }
                 if web {
                     self.web_song = Some(song);
                 }
@@ -1163,6 +1171,11 @@ pub(crate) fn wall_ms(at: Instant) -> f64 {
 
 /// "Spotify.exe" → "Spotify", "308046B0AF4A39CB" (Firefox) → "Firefox", etc.
 pub(crate) fn friendly_source(app_id: &str) -> String {
+    // The service window under our own name (see media_name.rs), or below under
+    // the web engine's when a song was quicker than the name.
+    if crate::media_name::is_ours(app_id) {
+        return "Web player".into();
+    }
     let id = app_id.rsplit(['\\', '/']).next().unwrap_or(app_id);
     let id = id.strip_suffix(".exe").unwrap_or(id);
     let known = [
@@ -1320,6 +1333,9 @@ mod tests {
         assert_eq!(friendly_source("MSEdge"), "Edge");
         assert_eq!(friendly_source("org.mpris.MediaPlayer2.spotify"), "Spotify");
         assert_eq!(friendly_source("Something"), "Something");
+        assert_eq!(friendly_source("dev.preet.glowtune"), "Web player");
+        assert_eq!(friendly_source("msedgewebview2.exe"), "Web player");
+        assert_eq!(friendly_source("Glowtune"), "Glowtune");
     }
 
     #[test]

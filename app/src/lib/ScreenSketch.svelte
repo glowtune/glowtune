@@ -68,7 +68,13 @@
       <div class="pic"></div>
     </div>
   {/if}
-  {#if look.stageClock}<div class="clock {look.stageClockStyle}">{time}</div>{/if}
+  {#if look.stageClock}
+    <div class="clock {look.stageClockStyle}">
+      {#if look.stageClockStyle === "flip"}{#each time.replace(":", "") as d}<b>{d}</b>{/each}
+      {:else if look.stageClockStyle === "ring"}<span>{time}</span>
+      {:else if look.stageClockStyle !== "dial"}{time}{/if}
+    </div>
+  {/if}
   {#if look.stageLyrics}
     <div class="lyr {look.stageLyricsStyle}">
       {#each words as w, i}{#if look.stageLyricsStyle === "flow" && i >= 3}<i>{w}</i>{:else}<b>{w}</b>{/if}{" "}{/each}
@@ -98,6 +104,11 @@
   }
   .wall {
     inset: 0;
+  }
+  /* None: a plain desktop picture, for the user's own. */
+  .wall.none {
+    background: radial-gradient(120% 60% at 20% 118%, #4f6f63 60%, transparent 61%), radial-gradient(110% 70% at 95% 125%, #6d8a78 60%, transparent 61%),
+      linear-gradient(180deg, #5b7fa3, #c3cfd2 75%);
   }
   .wall.art {
     inset: -10%;
@@ -238,6 +249,50 @@
     font-weight: 300;
     letter-spacing: 0.04em;
     opacity: 0.85;
+  }
+
+  .clock.flip {
+    display: flex;
+    gap: 0.5cqw;
+    font-size: 7cqw;
+    font-weight: 800;
+  }
+  .clock.flip b {
+    padding: 1.6cqw 0.9cqw;
+    border-radius: 1cqw;
+    background: linear-gradient(rgba(12, 10, 16, 0.8) 49%, rgba(0, 0, 0, 0.95) 49% 51%, rgba(12, 10, 16, 0.7) 51%);
+  }
+  .clock.flip b:nth-of-type(2) {
+    margin-right: 1.2cqw;
+  }
+  .clock.dial,
+  .clock.ring {
+    width: 15cqw;
+    height: 15cqw;
+    border-radius: 50%;
+  }
+  /* Ten to two: two hands from the middle. */
+  .clock.dial {
+    border: 0.5cqw solid rgba(255, 255, 255, 0.75);
+    background:
+      linear-gradient(#fff, #fff) 50% 22% / 0.7cqw 6cqw no-repeat,
+      linear-gradient(var(--a), var(--a)) 82% 50% / 4.6cqw 0.7cqw no-repeat;
+  }
+  .clock.ring {
+    display: grid;
+    place-items: center;
+    font-size: 4cqw;
+    font-weight: 700;
+    background: conic-gradient(var(--a) 0 62%, rgba(255, 255, 255, 0.2) 0);
+    mask: radial-gradient(circle, #000 5.6cqw, transparent 5.7cqw 6.5cqw, #000 6.6cqw);
+  }
+  .clock.ring span {
+    display: grid;
+    place-items: center;
+    width: 11.4cqw;
+    height: 11.4cqw;
+    border-radius: 50%;
+    background: rgba(12, 10, 16, 0.75);
   }
 
   /* One lyric line, in the look's style */
@@ -427,6 +482,74 @@
   }
   .lyr.spark b:nth-of-type(-n + 3) {
     font-weight: 700;
+  }
+  /* Words at different heights, strung on one line. */
+  .lyr.graph {
+    font-weight: 820;
+    text-transform: uppercase;
+    font-size: 3.7cqw;
+    line-height: 1.75;
+  }
+  .lyr.graph b {
+    display: inline-block;
+    border-bottom: 0.3cqw solid var(--a);
+    padding: 0 1.4cqw 0.1cqw 0;
+  }
+  .lyr.graph b:nth-of-type(even) {
+    translate: 0 -1.1cqw;
+    border-color: var(--b);
+  }
+  .lyr.graph b:nth-of-type(2) {
+    color: var(--a);
+  }
+  /* Light and dark bands, like polished metal. */
+  .lyr.chrome {
+    font-family: Georgia, "Times New Roman", serif;
+    font-weight: 700;
+    font-size: 5.2cqw;
+    background: linear-gradient(#fff 12%, #7c8596 42%, #eef2fa 52%, #5b6373 78%, #dfe5f0);
+    background-clip: text;
+    color: transparent;
+  }
+  .lyr.editor {
+    font-family: ui-monospace, Consolas, monospace;
+    font-weight: 700;
+    font-size: 3.2cqw;
+    rotate: -3deg;
+  }
+  .lyr.editor b:nth-of-type(odd) {
+    color: #7fa6ff;
+  }
+  .lyr.editor b:nth-of-type(even) {
+    color: #ffb35c;
+  }
+  .lyr.editor::after {
+    content: "";
+    display: inline-block;
+    width: 1.8cqw;
+    height: 3.4cqw;
+    margin-left: 0.5cqw;
+    vertical-align: -0.6cqw;
+    background: var(--a);
+  }
+  /* Words turning along a curve. */
+  .lyr.spiral {
+    font-weight: 650;
+    font-size: 3.7cqw;
+  }
+  .lyr.spiral b {
+    display: inline-block;
+    font-weight: inherit;
+  }
+  .lyr.spiral b:nth-of-type(3n + 1) {
+    rotate: 14deg;
+    translate: 0 -1.2cqw;
+    opacity: 0.6;
+  }
+  .lyr.spiral b:nth-of-type(3n) {
+    rotate: -14deg;
+    translate: 0 -1.2cqw;
+    opacity: 0.6;
   }
 
   /* Dock */

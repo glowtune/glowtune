@@ -79,6 +79,18 @@ fn hash(p: vec2<f32>) -> f32 {
     return fract((r.x + r.y) * r.x);
 }
 
+// Smooth value noise (used by the Flames shape).
+fn vnoise(p: vec2<f32>) -> f32 {
+    let i = floor(p);
+    var f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(
+        mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x),
+        mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x),
+        f.y
+    );
+}
+
 // One seeded mote per cell keeps cost fixed at every density. Centers and
 // their soft bounds stay inside each cell, avoiding neighbour searches.
 fn particle_light(position: f32, depth: f32, time: f32, energy: f32, formation: f32) -> f32 {
@@ -131,25 +143,40 @@ fn drift_light(p: vec2<f32>, depth: f32, time: f32, energy: f32) -> f32 {
     if (u.particles.y <= 0.0) { return 0.0; }
     let kind = u.particles.x;
     let radius = max(u.particles.z, 0.5);
-    let spacing = max(44.0, radius * 12.0);
+    var spacing = max(44.0, radius * 12.0);
+    if (kind == 8.0) { spacing = max(70.0, radius * 16.0); }
     let clock = time * u.particles.w;
-    let falls = kind == 5.0;
-    let speed = select(52.0, 26.0, falls);
+    let falls = kind == 5.0 || kind == 8.0 || kind == 9.0;
+    var speed = select(52.0, 26.0, falls);
+    if (kind == 8.0) { speed = 190.0; }
     var q = p;
     q.y = q.y + select(clock * speed, -clock * speed, falls);
     let cell = floor(q / spacing);
     let seed = hash(cell + vec2(5.0, 91.0));
     if (seed >= u.particles.y) { return 0.0; }
-    let sway = 0.14 * sin(clock * 0.9 + seed * TAU + cell.y * 1.7);
+    var sway = select(0.14, 0.3, kind == 9.0) * sin(clock * 0.9 + seed * TAU + cell.y * 1.7);
+    if (kind == 8.0) { sway = 0.0; }
     let center = vec2(
         0.32 + 0.36 * hash(cell + vec2(13.0, 7.0)) + sway,
         0.3 + 0.4 * hash(cell + vec2(3.0, 29.0))
     );
     let local = (fract(q / spacing) - center) * spacing / radius;
-    let r = length(local);
+    var r = length(local);
     var mote = 0.0;
     var reach = 2.0;
-    if (kind == 4.0) {
+    if (kind == 8.0) {
+        // Rain: a long thin streak.
+        r = length(vec2(local.x * 2.4, local.y * 0.3));
+        mote = 0.9 * exp(-r * r * 1.7);
+        reach = 2.2;
+    } else if (kind == 9.0) {
+        // Petals: a soft oval that turns as it falls.
+        let a = time * 0.8 + seed * TAU;
+        let lp = vec2(cos(a) * local.x - sin(a) * local.y, sin(a) * local.x + cos(a) * local.y);
+        let rr = lp.x * lp.x + lp.y * lp.y * 4.2;
+        mote = 0.95 * exp(-rr);
+        r = sqrt(rr) * 0.8;
+    } else if (kind == 4.0) {
         // Embers flicker fast and burn brighter on the beat.
         let flicker = 0.55 + 0.45 * sin(time * 9.0 + seed * 40.0);
         mote = exp(-r * r * 2.6) * flicker * (0.5 + 0.9 * energy);
@@ -187,6 +214,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let position = angle / TAU + 0.5;
     var breathe = 1.0;
     var formation = 1.0;
+    var ring_t = 0.0;
     if (mode == 0.0) {
         breathe += 0.035 * sin(time * 0.9);
     } else if (mode == 2.0) {
@@ -252,11 +280,26 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         // Tide: swells roll up both sides of the screen, top and bottom breathe.
         let up = 0.5 + 0.5 * sin(-rel.y * TAU * 1.5 + time * 0.9);
         formation = 0.25 + 0.75 * pow(up, 2.0) * (0.8 + 0.4 * energy);
+    } else if (mode == 13.0) {
+        // Flames: ragged tongues of light licking inward.
+        // The loop starts and ends at the middle of the left edge, so the noise
+        // must meet itself there: blend each layer with a copy shifted by one
+        // full lap (no step in the flames where the lap closes).
+        let x1 = position * 95.0;
+        let x2 = position * 41.0 - time * 1.1;
+        let n1 = mix(vnoise(vec2(x1, time * 2.3)), vnoise(vec2(x1 - 95.0, time * 2.3)), position);
+        let n2 = mix(vnoise(vec2(x2, time * 1.4 + 9.0)), vnoise(vec2(x2 - 41.0, time * 1.4 + 9.0)), position);
+        let n = n1 * 0.6 + n2 * 0.4;
+        formation = 0.22 + 0.95 * pow(n, 1.35) * (0.72 + 0.55 * energy);
     }
     formation = mix(1.0, formation, u.effects.z);
     breathe = mix(1.0, breathe, u.effects.z);
     // All effects stay inside the existing strip allocation (1.52 × thickness).
-    let thickness = u.screen.z * min(breathe * (1.0 + 0.45 * energy) * formation, 1.51);
+    // Infinity, Bands and the light behind the Roses and the seasons keep their
+    // shape on the beat and only flash brighter.
+    let steady = mode == 11.0 || mode == 12.0 || mode >= 14.0;
+    var thickness = u.screen.z * min(breathe * select(1.0 + 0.45 * energy, 1.0, steady) * formation, 1.51);
+    if (mode == 11.0) { thickness = u.screen.z * 1.51; }
     let x = max(d, 0.0) / thickness;
 
     // Bright, tight core hugging the edge + a long soft tail. The final
@@ -277,6 +320,37 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let halo = exp(-abs(max(d, 0.0) - tube) / (u.screen.z * 0.16)) * 0.32;
         g = clamp(line + halo, 0.0, 1.0) * formation * (1.0 - smoothstep(0.55, 1.0, x));
     }
+    if (mode == 11.0) {
+        // Infinity: frames of light receding into the distance, like an
+        // infinity mirror. Each is smaller and dimmer than the one before and
+        // they drift slowly inward. A kick only makes them flash.
+        let s = fract(time * 0.13);
+        var acc = 0.0;
+        var wsum = 0.0;
+        for (var k = 0; k < 8; k++) {
+            let kk = f32(k) + s;
+            let pos = 0.54 * (1.0 - pow(0.7, kk));
+            var amp = pow(0.8, kk);
+            if (k == 0) { amp *= smoothstep(0.0, 0.4, s); }
+            let spacing = 0.54 * pow(0.7, kk) * 0.3;
+            let w = max(0.012, spacing * 0.2);
+            let ring = exp(-pow((x - pos) / w, 2.0)) * amp;
+            acc += ring;
+            wsum += ring * kk;
+        }
+        ring_t = wsum / max(acc, 0.001);
+        let gg = acc * (0.85 + 0.7 * energy) + core * 0.3 + body * 0.1;
+        g = (1.0 - exp(-gg * 1.5)) * (1.0 - smoothstep(0.57, 1.0, x));
+    }
+    if (mode == 12.0) {
+        // Bands: the song's colours as clean stripes parallel to the edge.
+        let bands_n = 4.0;
+        let bi = floor(x / 0.62 * bands_n);
+        let bf = fract(x / 0.62 * bands_n);
+        let gap = smoothstep(0.0, 0.1, bf) * (1.0 - smoothstep(0.88, 1.0, bf));
+        g = (0.78 + 0.22 * energy) * (1.0 - smoothstep(0.55, 0.66, x)) * gap
+            * select(0.0, 1.0, bi < bands_n) * (0.65 + 0.35 * smoothstep(0.0, 0.08, x));
+    }
 
     // --- Where around the screen are we? (0..1 loop) ----------------------
     // Aspect-corrected angle, so color blobs are evenly sized on wide screens.
@@ -290,11 +364,30 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         t += 0.06 * sin(position * TAU * 5.0 + time * 0.3);
     }
     t += select(u.mixing.w, 0.0, mode == 1.0);
+    if (mode == 11.0) { t += ring_t * 0.11; }
+    if (mode == 12.0) {
+        let bi = floor(x / 0.62 * 4.0);
+        t = fract(bi / 3.0 * 0.999 + time * 0.035 + 0.08);
+    }
 
     let from_c = sample_palette(t, true);
     let to_c = sample_palette(t, false);
     let mix_t = smoothstep(0.0, 1.0, u.mixing.x);
     var color = mix(from_c, to_c, mix_t);
+    if (mode == 13.0) {
+        // Flames run a little toward orange, hotter near the edge.
+        color = mix(color, vec3(1.0, 0.42, 0.1), 0.3 * smoothstep(0.1, 0.9, x) + 0.12);
+    }
+
+    if (mode >= 15.0) {
+        // Christmas and Halloween: one colour along the top and right, the other
+        // along the left and bottom. Blended round the whole edge, orange and
+        // purple would mostly make pink.
+        let first = min(p.y, size.x - p.x);
+        let second = min(p.x, size.y - p.y);
+        let part = smoothstep(-0.3, 0.3, (first - second) / u.screen.z);
+        color = mix(u.to_colors[0].rgb, u.to_colors[1].rgb, part);
+    }
 
     // Slow light ripples travelling along the edge.
     let shimmer = select(1.0, 0.88 + 0.12 * sin(t * TAU * 3.0 - time * 0.7), mode == 0.0);
@@ -302,6 +395,9 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     var hot = core * core * (0.06 + 0.22 * energy);
     if (mode == 9.0) {
         hot = clamp(g - 0.6, 0.0, 1.0) * 0.8; // the tube's core is near white
+    }
+    if (mode == 11.0) {
+        hot = clamp(g - 0.55, 0.0, 1.0) * 0.5;
     }
     color = mix(color, vec3(1.0), clamp(hot, 0.0, 0.35));
 
@@ -322,7 +418,7 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     alpha = clamp(alpha + n * dither_mask, 0.0, 1.0);
     let kind = u.particles.x;
     var light = 0.0;
-    if (kind == 4.0 || kind == 5.0 || kind == 7.0) {
+    if (kind == 4.0 || kind == 5.0 || kind == 7.0 || kind == 8.0 || kind == 9.0) {
         light = drift_light(p, d, time, energy);
     } else {
         light = particle_light(position, d, time, energy, max(formation, 0.35));
@@ -335,6 +431,10 @@ fn fs(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         tint = mix(color, vec3(1.0), 0.8); // snow is nearly white
     } else if (kind == 6.0) {
         tint = mix(color, vec3(0.85, 1.0, 0.45), 0.45); // fireflies glow yellow-green
+    } else if (kind == 8.0) {
+        tint = mix(color, vec3(0.7, 0.86, 1.0), 0.6); // rain is pale blue
+    } else if (kind == 9.0) {
+        tint = mix(color, vec3(1.0, 0.66, 0.8), 0.65); // petals are pink
     }
     let mote_color = linear_to_srgb(tint);
     rgb = clamp(rgb + mote_color * motes, vec3(0.0), vec3(1.0));

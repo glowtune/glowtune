@@ -4,12 +4,18 @@
   // every screen (the shared look), or each screen its own (screens.ts):
   // click a screen, pick its background, lyrics, clock, album, dock, colours
   // and what shows. Looks change through their own commands (screens.rs).
+  // It shows and edits the place the scene is in (behind your windows, or as
+  // your wallpaper); the other place keeps its own looks.
   import { onMount } from "svelte";
   import { invoke } from "@tauri-apps/api/core";
   import { np } from "$lib/nowPlaying.svelte";
   import ScreenSketch from "$lib/ScreenSketch.svelte";
-  import { LYRICS, CLOCKS, WALLS, ARTS, DOCKS, type Choice } from "$lib/sceneLooks";
-  import { lookFromSettings, setScreenLook, type ScreenLook } from "$lib/screens";
+  import { LYRICS, CLOCKS, WALLS, NO_WALL, ARTS, DOCKS, type Choice } from "$lib/sceneLooks";
+  import LookPicker from "$lib/LookPicker.svelte";
+  import {
+    lookFromSettings, looksIn, NO_SHUFFLE, setScreenLook, setWallLook, splitPatch, wallLook, withLook,
+    type ScreenLook, type ShuffleKey, type Shuffles,
+  } from "$lib/screens";
 
   type Monitor = { name: string; primary: boolean; width: number; height: number; x: number; y: number; look: string | null };
   type Settings = Record<string, unknown> & {
@@ -17,6 +23,7 @@
     screenLooks: ScreenLook[];
     stageMonitor: string;
     stageLayer: string;
+    shuffle?: Shuffles;
     glowEnabled: boolean;
   };
   let {
@@ -42,6 +49,7 @@
   let error = $state("");
   let mapW = $state(0);
   const each = $derived(s.stageEachScreen);
+  const wall = $derived(s.stageLayer === "wallpaper");
 
   function loadMonitors() {
     invoke<Monitor[]>("list_monitors")
@@ -52,6 +60,12 @@
       .catch(() => {});
   }
   onMount(loadMonitors);
+  // Each place has its own looks, so a screen's look can have another id there.
+  let place: string | undefined;
+  $effect(() => {
+    if (place !== undefined && place !== s.stageLayer) loadMonitors();
+    place = s.stageLayer;
+  });
 
   const sel = $derived(monitors.find((m) => m.name === selName) ?? monitors[0]);
   /** Windows' own number for the screen (\\.\DISPLAY2 → 2). */
@@ -64,14 +78,31 @@
   }
   /** The look this screen shows: its own (each screen its own), else the shared one. */
   function lookOf(m: Monitor | undefined): ScreenLook {
-    const shared = lookFromSettings(s, m?.name ?? "");
+    const shared = wall ? { ...wallLook(s), screen: m?.name ?? "" } : lookFromSettings(s, m?.name ?? "");
     if (!each || !m) return shared;
-    return s.screenLooks.find((l) => l.screen === (m.look ?? m.name)) ?? shared;
+    return looksIn(s, wall).find((l) => l.screen === (m.look ?? m.name)) ?? shared;
   }
   /** Same on every screen: whether the scene is on this screen at all. */
   function showsScene(m: Monitor): boolean {
     if (each) return !lookOf(m).off;
     return s.stageMonitor === "*" || s.stageMonitor === m.name || (!s.stageMonitor && m.primary);
+  }
+  /** The On/Off switch under each screen in the map. */
+  function toggleScene(m: Monitor) {
+    const on = showsScene(m);
+    if (each) {
+      void change({ off: on }, m);
+      return;
+    }
+    // Same on every screen: the setting names one screen, or all of them.
+    const shown = monitors.filter(showsScene);
+    if (on && shown.length <= 1) return; // one screen always shows it
+    const next = on ? shown.filter((x) => x !== m) : [...shown, m];
+    patch({ stageMonitor: next.length === monitors.length ? "*" : next.length === 1 ? next[0].name : m.name });
+  }
+  /** Whether turning this screen off is allowed (same on every screen keeps at least one on). */
+  function lastOn(m: Monitor): boolean {
+    return !each && showsScene(m) && monitors.filter(showsScene).length <= 1;
   }
   function colorsOf(l: ScreenLook): string[] {
     return l.artworkColors || !l.customColors.length ? np.albumPalette : l.customColors;
@@ -102,43 +133,56 @@
     }
   }
 
-  /** A pick for the selected screen (or, same on every screen, the shared look). */
-  async function change(p: Partial<ScreenLook>) {
+  /** A pick for the selected screen (or, same on every screen, the place's one look). */
+  async function change(p: Partial<ScreenLook>, target: Monitor | undefined = sel) {
     if (!each) {
-      patch(p);
+      if (!wall) {
+        patch(p);
+        return;
+      }
+      // The colours are the app's; the rest is the wallpaper's own.
+      const { artworkColors, customColors, ...own } = p;
+      if (artworkColors !== undefined) patch({ artworkColors });
+      if (customColors !== undefined) patch({ customColors });
+      if (!Object.keys(own).length) return;
+      const next = { ...wallLook(s), ...own };
+      replace({ ...s, wallLook: next });
+      const v = await run(setWallLook<Settings>(next));
+      if (v) replace(v);
       return;
     }
-    const m = sel;
+    const m = target;
     if (!m) return;
-    const next: ScreenLook = { ...look, ...p, screen: m.look ?? m.name, rect: look.rect ?? [m.x, m.y, m.width, m.height] };
+    const base = lookOf(m);
+    const next: ScreenLook = { ...base, ...p, screen: m.look ?? m.name, rect: base.rect ?? [m.x, m.y, m.width, m.height] };
     // Show it at once; the answer confirms it.
-    replace({ ...s, screenLooks: [...s.screenLooks.filter((l) => l.screen !== next.screen), next] });
-    const v = await run(setScreenLook<Settings>(next));
+    const list = [...looksIn(s, wall).filter((l) => l.screen !== next.screen), next];
+    replace(wall ? { ...s, wallLooks: list } : { ...s, screenLooks: list });
+    const v = await run(setScreenLook<Settings>(next, wall));
     if (v) replace(v);
     if (!m.look) loadMonitors();
   }
 
-  /** The wallpaper kept its own styles (stage page): each screen starts from them. */
-  function wallpaperLook(): Record<string, unknown> | null {
-    if (s.stageLayer !== "wallpaper") return null;
-    try {
-      return JSON.parse(localStorage.getItem("glowtune.look.wallpaper") ?? "null");
-    } catch {
-      return null;
-    }
+  // Shuffle: every screen's own, in each place. (The light's is shared; the
+  // scene's menu has it.)
+  const shuffles = $derived({ ...NO_SHUFFLE, ...withLook(s, look).shuffle } as Shuffles);
+  function setSec(k: ShuffleKey, v: Shuffles[ShuffleKey]) {
+    const all = { ...shuffles, [k]: v };
+    change(each || wall ? splitPatch({ shuffle: all }, s.shuffle)[0] : { shuffle: all });
   }
+  const roll = (k: ShuffleKey) =>
+    run(invoke("shuffle_roll", { section: k, wallpaper: wall, screen: each ? (sel?.look ?? sel?.name ?? null) : null }));
+
   async function setEach(on: boolean) {
     if (on === each) return;
-    const v = await run(
-      invoke<Settings>("set_each_screen", { on, seed: on ? wallpaperLook() : null, from: on ? null : (sel?.look ?? null) }),
-    );
+    const v = await run(invoke<Settings>("set_each_screen", { on, from: on ? null : (sel?.look ?? null) }));
     if (v) replace(v);
     loadMonitors();
   }
   async function everywhere() {
     if (!sel) return;
     if (!sel.look) await change({});
-    const v = await run(invoke<Settings>("screen_look_everywhere", { screen: sel.look ?? sel.name }));
+    const v = await run(invoke<Settings>("screen_look_everywhere", { screen: sel.look ?? sel.name, wallpaper: wall }));
     if (v) replace(v);
   }
   function moveThings() {
@@ -158,13 +202,18 @@
     change({ customColors: c.slice(0, n) });
   }
 
-  const GROUPS: { key: "stageWallpaper" | "stageLyricsStyle" | "stageClockStyle" | "stageArtStyle" | "stageDockStyle"; name: string; list: Choice[] }[] = [
-    { key: "stageWallpaper", name: "Background", list: WALLS },
-    { key: "stageLyricsStyle", name: "Lyrics", list: LYRICS },
-    { key: "stageClockStyle", name: "Clock", list: CLOCKS },
-    { key: "stageArtStyle", name: "Album", list: ARTS },
-    { key: "stageDockStyle", name: "Dock", list: DOCKS },
+  type StyleKey = "stageWallpaper" | "stageLyricsStyle" | "stageClockStyle" | "stageArtStyle" | "stageDockStyle";
+  const ALL_GROUPS: { key: StyleKey; shuffle: ShuffleKey; name: string; list: Choice[] }[] = [
+    { key: "stageWallpaper", shuffle: "wallpaper", name: "Background", list: WALLS },
+    { key: "stageLyricsStyle", shuffle: "lyrics", name: "Lyrics", list: LYRICS },
+    { key: "stageClockStyle", shuffle: "clock", name: "Clock", list: CLOCKS },
+    { key: "stageArtStyle", shuffle: "art", name: "Album", list: ARTS },
+    { key: "stageDockStyle", shuffle: "dock", name: "Dock", list: DOCKS },
   ];
+  // The wallpaper has no album card or dock, and can do without a background.
+  const GROUPS = $derived(
+    wall ? ALL_GROUPS.slice(0, 3).map((g) => (g.key === "stageWallpaper" ? { ...g, list: [NO_WALL, ...WALLS] } : g)) : ALL_GROUPS,
+  );
   /** Backgrounds that move with the kick (their "Pulse to the beat"). */
   const BEAT_WALLS = ["water", "frost", "mosaic", "halftone", "dots", "living", "aurora", "ascii"];
   type ShowKey = "stageClock" | "stageLyrics" | "stageCard" | "stageDock" | "stageMotion" | "stageEmoji" | "stageBeat";
@@ -182,11 +231,14 @@
       ] as { key: ShowKey; name: string; only?: boolean }[]
     ).filter(
       (o) =>
-        (each || !o.only) &&
+        (each || wall || !o.only) &&
+        !(wall && (o.key === "stageCard" || o.key === "stageDock")) &&
+        !(wall && o.key === "stageMotion" && look.stageWallpaper === "none") &&
         (o.key !== "stageEmoji" || look.stageLyrics) &&
         (o.key !== "stageBeat" || BEAT_WALLS.includes(look.stageWallpaper)),
     ),
   );
+  const drawn = (l: ScreenLook): ScreenLook => (wall ? { ...l, stageCard: false, stageDock: false } : l);
   const cover = $derived(np.track?.artUrl ?? null);
   const line = $derived(np.track?.title || "Your lyrics show here");
   const selIndex = $derived(sel ? monitors.indexOf(sel) : 0);
@@ -197,9 +249,11 @@
     <div>
       <h3>Your screens</h3>
       <p class="hint">
+        {wall ? "As your wallpaper." : "Behind your windows."}
         {each
           ? "Each screen has its own scene. Click one to change it; it keeps its look until you change it again."
           : "Every screen shows the same look. Pick Each screen its own to give each one a different scene."}
+        {wall ? "The scene behind your windows keeps its own looks and shuffle." : "The wallpaper keeps its own looks and shuffle."}
       </p>
     </div>
     <div class="seg" role="radiogroup" aria-label="Look on your screens">
@@ -211,7 +265,7 @@
   {#if box}
     <div class="map" bind:clientWidth={mapW} style:height={`${box.h}px`}>
       {#each monitors as m, i (m.name)}
-        {@const l = lookOf(m)}
+        {@const l = drawn(lookOf(m))}
         {@const c = colorsOf(l)}
         <button
           class="mon"
@@ -231,6 +285,20 @@
           <span class="bezel"><ScreenSketch look={l} colors={c} {cover} {line} dim={!showsScene(m)} /></span>
           <span class="num">{numberOf(m, i)}</span>
           <span class="tag">{nameOf(m, i)}</span>
+        </button>
+        <button
+          class="sw"
+          class:on={showsScene(m)}
+          role="switch"
+          aria-checked={showsScene(m)}
+          aria-label={`Show the scene on ${nameOf(m, i)}`}
+          title={lastOn(m) ? "At least one screen shows the scene" : showsScene(m) ? "Turn the scene off on this screen" : "Show the scene on this screen"}
+          disabled={lastOn(m)}
+          style:left={`${box.pad + (m.x - box.x0) * box.k + m.width * box.k - GAP - 50}px`}
+          style:top={`${16 + (m.y - box.y0) * box.k + m.height * box.k - GAP + 3}px`}
+          onclick={() => toggleScene(m)}
+        >
+          <i></i><span>{showsScene(m) ? "On" : "Off"}</span>
         </button>
       {/each}
     </div>
@@ -254,11 +322,7 @@
         {#each GROUPS as g (g.key)}
           <div class="pick">
             <span class="label">{g.name}</span>
-            <div class="chips" role="radiogroup" aria-label={g.name}>
-              {#each g.list as c (c.id)}
-                <button role="radio" aria-checked={look[g.key] === c.id} class:on={look[g.key] === c.id} onclick={() => change({ [g.key]: c.id })}>{c.name}</button>
-              {/each}
-            </div>
+            <LookPicker list={g.list} cur={look[g.key]} sec={shuffles[g.shuffle]} what={g.name.toLowerCase()} onpick={(id) => change({ [g.key]: id })} onsec={(v) => setSec(g.shuffle, v)} onroll={() => roll(g.shuffle)} />
           </div>
         {/each}
         <div class="pick">
@@ -301,7 +365,7 @@
 
       <div class="big">
         <div class="frame">
-          <ScreenSketch {look} colors={colorsOf(look)} {cover} {line} dim={!showsScene(sel)} />
+          <ScreenSketch look={drawn(look)} colors={colorsOf(look)} {cover} {line} dim={!showsScene(sel)} />
         </div>
         <p class="hint small">{each ? nameOf(sel, selIndex) : "Every screen"}{showsScene(sel) ? "" : " (scene off here)"}</p>
         <div class="actions">
@@ -465,6 +529,48 @@
   }
   .mon.sel .bezel {
     box-shadow: 0 0 0 2px var(--c1), 0 0 24px color-mix(in oklab, var(--c1) 45%, transparent);
+  }
+  /* The On/Off switch under a screen: turn the scene on or off without picking the screen first. */
+  .sw {
+    position: absolute;
+    z-index: 3;
+    width: 50px;
+    height: 19px;
+    padding: 0 7px 0 4px;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border-radius: 999px;
+    border: 1px solid var(--hairline);
+    background: rgba(255, 255, 255, 0.08);
+    color: var(--ink-faint);
+    font-size: 10.5px;
+    font-weight: 650;
+    cursor: pointer;
+    transition: background 160ms ease, color 160ms ease;
+  }
+  .sw i {
+    width: 11px;
+    height: 11px;
+    border-radius: 50%;
+    background: currentColor;
+    transition: translate 160ms ease;
+  }
+  .sw.on {
+    background: color-mix(in oklab, var(--accent, #6f93d4) 55%, transparent);
+    color: #fff;
+  }
+  .sw.on i {
+    translate: 0 0;
+    order: 2;
+  }
+  .sw.on span {
+    order: 1;
+    margin-left: 2px;
+  }
+  .sw:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
   }
   .tag {
     position: absolute;
